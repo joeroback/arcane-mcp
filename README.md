@@ -1,5 +1,8 @@
 # arcane-mcp
 
+[![CI](https://github.com/joeroback/arcane-mcp/actions/workflows/ci.yml/badge.svg?branch=trunk)](https://github.com/joeroback/arcane-mcp/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/%40joeroback%2Farcane-mcp)](https://www.npmjs.com/package/@joeroback/arcane-mcp)
+
 An [MCP](https://modelcontextprotocol.io) server for the [Arcane](https://github.com/getarcaneapp/arcane)
 Docker manager. It lets Claude (or any MCP client) manage Arcane through its REST API:
 git repositories, git syncs (GitOps), compose projects, containers, images, volumes and networks.
