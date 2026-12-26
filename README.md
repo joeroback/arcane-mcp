@@ -17,7 +17,7 @@ only the package argument differs.
 | | Package argument | Use it when |
 |---|---|---|
 | npm | `@joeroback/arcane-mcp` | You want the latest published release. Fast to start. |
-| GitHub | `github:joeroback/arcane-mcp#v0.3.4` | You want a specific tag, or `#trunk` for the latest commit before it is released. |
+| GitHub | `github:joeroback/arcane-mcp#v1.0.0` | You want a specific tag, or `#trunk` for the latest commit before it is released. |
 
 ### Install from npm
 
@@ -49,7 +49,7 @@ claude mcp add --transport stdio arcane \
   -- npx -y @joeroback/arcane-mcp
 ```
 
-To stay on one version, write it out: `@joeroback/arcane-mcp@0.3.4`.
+To stay on one version, write it out: `@joeroback/arcane-mcp@1.0.0`.
 
 ### Install from GitHub
 
@@ -63,7 +63,7 @@ that tag and builds it.
   "mcpServers": {
     "arcane": {
       "command": "npx",
-      "args": ["-y", "github:joeroback/arcane-mcp#v0.3.4"],
+      "args": ["-y", "github:joeroback/arcane-mcp#v1.0.0"],
       "env": {
         "ARCANE_URL": "http://your-arcane-host:3552",
         "ARCANE_API_KEY": "your-api-key"
@@ -79,13 +79,13 @@ that tag and builds it.
 claude mcp add --transport stdio arcane \
   --env ARCANE_URL=http://your-arcane-host:3552 \
   --env ARCANE_API_KEY=your-api-key \
-  -- npx -y "github:joeroback/arcane-mcp#v0.3.4"
+  -- npx -y "github:joeroback/arcane-mcp#v1.0.0"
 ```
 
 Notes for the GitHub method:
 
 - The first start clones and builds, which takes a while. Run
-  `npx -y "github:joeroback/arcane-mcp#v0.3.4" --version` once in a terminal first, so the
+  `npx -y "github:joeroback/arcane-mcp#v1.0.0" --version` once in a terminal first, so the
   client finds it already cached.
 - To move to a newer release, change the tag. With `#trunk`, `npx` keeps its cached copy:
   clear it with `npx clear-npx-cache` to pick up new commits.
@@ -168,18 +168,33 @@ started until `project_deploy`, or until the sync is created with `redeploy_poli
 ## Development
 
 ```sh
-npm install     # also builds dist/
-npm test        # builds, then runs the tests against a stand-in Arcane
+npm install        # also builds dist/
+npm test           # builds, then runs the quick tests against a stand-in Arcane
+npm run test:live  # every tool against a real Arcane and Gitea; see tests/live/README.md
 ```
 
 `spec/arcane-openapi-v3.5.0.json` is Arcane's OpenAPI document (BSD-3-Clause, see `NOTICE`).
 `npm run build` generates `spec/operations.json` from it, the index `arcane_api_search` uses.
-To add a tool, add an entry to the matching file in `src/tools/`.
+To add a tool, add an entry to the matching file in `src/tools/` and call it in
+`tests/live/live.test.ts`: the live suite fails when a tool is never called.
+
+### CI
+
+Every push to `trunk` and every pull request runs two jobs (`.github/workflows/ci.yml`):
+
+- the quick tests against a stand-in Arcane;
+- the live tests: Arcane v3.5.0 with Docker and a Gitea server are started in the job, and
+  every tool is called against them (deploy and backup git syncs, projects, containers,
+  images, volumes, networks).
 
 ### Releasing
 
-1. `npm version patch` (or `minor`): bumps `package.json`, commits and tags `vX.Y.Z`.
-2. Update the tag in the GitHub install examples above to the new version and amend, or do it
-   before step 1.
+Pushing a tag `vX.Y.Z` runs both jobs again and then publishes that version to npm
+(`.github/workflows/release.yml`), through npm trusted publishing: no token is stored.
+
+1. Update the version in the install examples above.
+2. `npm version patch` (or `minor`, `major`): bumps `package.json`, commits and tags `vX.Y.Z`.
 3. `git push --follow-tags`
-4. `npm publish` (runs the build first; the package is public through `publishConfig`).
+
+One-time setup on npmjs.com: package Settings > Trusted Publisher > GitHub Actions, with
+organization or user `joeroback`, repository `arcane-mcp` and workflow filename `release.yml`.
