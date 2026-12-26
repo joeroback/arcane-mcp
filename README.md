@@ -11,20 +11,26 @@ Built against Arcane v3.5.0. Licensed under Apache-2.0. Not affiliated with the 
 You need Node.js 20 or later with `npx`, the address of your Arcane instance, and an Arcane
 API key (create one in Arcane's web UI).
 
-The package is not on npm yet, so `npx` installs it straight from GitHub. The part after `#`
-is a release tag; use `#trunk` for the latest commit.
+There are two ways to install it. Both are started by `npx` from the MCP client's config;
+only the package argument differs.
 
-### Claude Desktop
+| | Package argument | Use it when |
+|---|---|---|
+| npm | `@joeroback/arcane-mcp` | You want the latest published release. Fast to start. |
+| GitHub | `github:joeroback/arcane-mcp#v0.3.4` | You want a specific tag, or `#trunk` for the latest commit before it is released. |
 
-Open `claude_desktop_config.json` (Settings > Developer > Edit Config; on macOS it is
-`~/Library/Application Support/Claude/claude_desktop_config.json`) and add the `arcane` entry:
+### Install from npm
+
+**Claude Desktop:** open `claude_desktop_config.json` (Settings > Developer > Edit Config; on
+macOS it is `~/Library/Application Support/Claude/claude_desktop_config.json`), add the
+`arcane` entry, then quit and reopen Claude Desktop:
 
 ```json
 {
   "mcpServers": {
     "arcane": {
       "command": "npx",
-      "args": ["-y", "github:joeroback/arcane-mcp#v0.3.3"],
+      "args": ["-y", "@joeroback/arcane-mcp"],
       "env": {
         "ARCANE_URL": "http://your-arcane-host:3552",
         "ARCANE_API_KEY": "your-api-key"
@@ -34,31 +40,63 @@ Open `claude_desktop_config.json` (Settings > Developer > Edit Config; on macOS 
 }
 ```
 
-Then quit and reopen Claude Desktop.
-
-### Claude Code
+**Claude Code:**
 
 ```sh
 claude mcp add --transport stdio arcane \
   --env ARCANE_URL=http://your-arcane-host:3552 \
   --env ARCANE_API_KEY=your-api-key \
-  -- npx -y "github:joeroback/arcane-mcp#v0.3.3"
+  -- npx -y @joeroback/arcane-mcp
 ```
 
-### Notes on installing from GitHub
+To stay on one version, write it out: `@joeroback/arcane-mcp@0.3.4`.
 
-- The first start clones and builds the server, which takes a while. Run
-  `npx -y "github:joeroback/arcane-mcp#v0.3.3" --version` once in a terminal first, so the
+### Install from GitHub
+
+The same config with the GitHub URL as the package argument. `npx` clones the repository at
+that tag and builds it.
+
+**Claude Desktop:**
+
+```json
+{
+  "mcpServers": {
+    "arcane": {
+      "command": "npx",
+      "args": ["-y", "github:joeroback/arcane-mcp#v0.3.4"],
+      "env": {
+        "ARCANE_URL": "http://your-arcane-host:3552",
+        "ARCANE_API_KEY": "your-api-key"
+      }
+    }
+  }
+}
+```
+
+**Claude Code:**
+
+```sh
+claude mcp add --transport stdio arcane \
+  --env ARCANE_URL=http://your-arcane-host:3552 \
+  --env ARCANE_API_KEY=your-api-key \
+  -- npx -y "github:joeroback/arcane-mcp#v0.3.4"
+```
+
+Notes for the GitHub method:
+
+- The first start clones and builds, which takes a while. Run
+  `npx -y "github:joeroback/arcane-mcp#v0.3.4" --version` once in a terminal first, so the
   client finds it already cached.
-- To move to a newer release, change the tag in the config. If you use `#trunk`, `npx` keeps
-  its cached copy: clear it with `npx clear-npx-cache` to pick up new commits.
+- To move to a newer release, change the tag. With `#trunk`, `npx` keeps its cached copy:
+  clear it with `npx clear-npx-cache` to pick up new commits.
+
+### Troubleshooting
+
 - If the client reports that `npx` was not found, put the full path printed by `which npx`
   in `"command"`.
+- `npx -y @joeroback/arcane-mcp --help` prints the configuration variables.
 - From a checkout instead: `npm install`, then `"command": "node"` with
   `"args": ["/path/to/arcane-mcp/dist/index.js"]`.
-
-Once the package is published to npm, `github:joeroback/arcane-mcp#v0.3.3` can be replaced by
-`@joeroback/arcane-mcp`.
 
 ## Configuration
 
@@ -138,5 +176,10 @@ npm test        # builds, then runs the tests against a stand-in Arcane
 `npm run build` generates `spec/operations.json` from it, the index `arcane_api_search` uses.
 To add a tool, add an entry to the matching file in `src/tools/`.
 
-Releases are git tags: update the tag in the Setup section, bump the version with
-`npm version minor` (or `patch`), which commits and tags `vX.Y.Z`, then `git push --follow-tags`.
+### Releasing
+
+1. `npm version patch` (or `minor`): bumps `package.json`, commits and tags `vX.Y.Z`.
+2. Update the tag in the GitHub install examples above to the new version and amend, or do it
+   before step 1.
+3. `git push --follow-tags`
+4. `npm publish` (runs the build first; the package is public through `publishConfig`).
