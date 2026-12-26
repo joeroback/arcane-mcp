@@ -37,7 +37,8 @@ jobs:
       - run: npm ci
       - name: Make throwaway credentials
         run: |
-          mkdir -p "$ARCANE_PROJECTS_DIRECTORY"
+          # Arcane runs as its own user inside the container and has to write here.
+          mkdir -p "$ARCANE_PROJECTS_DIRECTORY" && chmod 777 "$ARCANE_PROJECTS_DIRECTORY"
           key="arc_$(openssl rand -hex 32)"; enc="$(openssl rand -hex 16)"; pw="$(openssl rand -hex 12)"
           echo "::add-mask::$key"; echo "::add-mask::$enc"; echo "::add-mask::$pw"
           { echo "ARCANE_API_KEY=$key"; echo "ARCANE_ENCRYPTION_KEY=$enc"; echo "GITEA_PASSWORD=$pw"; } >> "$GITHUB_ENV"
