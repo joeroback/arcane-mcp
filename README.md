@@ -24,7 +24,7 @@ Open `claude_desktop_config.json` (Settings > Developer > Edit Config; on macOS 
   "mcpServers": {
     "arcane": {
       "command": "npx",
-      "args": ["-y", "github:joeroback/arcane-mcp#v0.3.0"],
+      "args": ["-y", "github:joeroback/arcane-mcp#v0.3.1"],
       "env": {
         "ARCANE_URL": "http://your-arcane-host:3552",
         "ARCANE_API_KEY": "your-api-key"
@@ -42,13 +42,13 @@ Then quit and reopen Claude Desktop.
 claude mcp add --transport stdio arcane \
   --env ARCANE_URL=http://your-arcane-host:3552 \
   --env ARCANE_API_KEY=your-api-key \
-  -- npx -y "github:joeroback/arcane-mcp#v0.3.0"
+  -- npx -y "github:joeroback/arcane-mcp#v0.3.1"
 ```
 
 ### Notes on installing from GitHub
 
 - The first start clones and builds the server, which takes a while. Run
-  `npx -y "github:joeroback/arcane-mcp#v0.3.0" --version` once in a terminal first, so the
+  `npx -y "github:joeroback/arcane-mcp#v0.3.1" --version` once in a terminal first, so the
   client finds it already cached.
 - To move to a newer release, change the tag in the config. If you use `#trunk`, `npx` keeps
   its cached copy: clear it with `npx clear-npx-cache` to pick up new commits.
@@ -57,7 +57,7 @@ claude mcp add --transport stdio arcane \
 - From a checkout instead: `npm install`, then `"command": "node"` with
   `"args": ["/path/to/arcane-mcp/dist/index.js"]`.
 
-Once the package is published to npm, `github:joeroback/arcane-mcp#v0.3.0` can be replaced by
+Once the package is published to npm, `github:joeroback/arcane-mcp#v0.3.1` can be replaced by
 `@joeroback/arcane-mcp`.
 
 ## Configuration
@@ -92,20 +92,29 @@ List tools return a short row per item by default; pass `verbose: true` for Arca
 
 Credentials are masked in what the tools return, by the name of the variable only:
 
-- A value is shown as `********` when its variable name contains `KEY`, `TOKEN`, `SECRET`,
-  `PASS`, `COOKIE`, `CREDENTIAL`, `AUTH`, `DSN`, `WEBHOOK` or `PWD` (but not the working
-  directory variables `PWD` and `OLDPWD`).
+- A value is shown as `********` when its name says it is a credential. Names are read in
+  segments: one ending in `KEY`, `TOKEN`, `COOKIE`, `PASS` or `PWD`, a `DSN` segment, a name
+  ending in `AUTH`, or anything containing `SECRET`, `CREDENTIAL`, `WEBHOOK` or `PASSW`. So
+  `API_KEY`, `PGPASSWORD`, `BASIC_AUTH` and `x.basicauth.password` are masked, while `AUTHOR`,
+  `BYPASS`, `SSH_AUTH_SOCK`, `GF_AUTH_ANONYMOUS_ENABLED`, `PWD` and `OLDPWD` are not.
+- A switch (`true`, `false`, `yes`, `no`, `on`, `off`) is always shown.
 - The password inside a URL is masked wherever it stands: `postgres://user:********@host/db`.
-- A value that only refers to a variable (`${DB_PASS}`) is left as it is.
+- A value that only refers to a variable (`${DB_PASS}`) is left as it is; of
+  `${DB_PASS:-default}` the default is masked.
 
 This covers env file content (`envContent`, `preDeployEnv`, a project's `.env`), container
-environments (`env`, `environment`), compose file content (`- NAME=value` and `NAME: value`
-entries) and `container_logs` (`NAME=value` pairs). `git_sync_get`, `project_get`,
+environments (`env`, `environment`), labels, command lines (`cmd`, `entrypoint`, `command`,
+a healthcheck `test`: the word after a flag such as `--token`), compose file content
+(`- NAME=value` and `name: value` entries) and `container_logs` (`NAME=value` pairs,
+`"name":"value"` in JSON, `--flag value`, an `Authorization` value). `git_sync_get`, `project_get`,
 `container_get`, `container_logs` and `arcane_api_request` take `show_env_values: true` to
 return everything as it is, and an update that contains a masked value is refused.
 
-It is a filter by name, not a guarantee: a secret under an ordinary name, or printed by a
-workload in another form, is returned as it is.
+It is a filter by name, not a guarantee. A word that merely ends like a credential name
+(`MONKEY`, `TURKEY`) is masked too. Known limits: a secret under an ordinary name
+(`DATABASE=...`, `ADMIN=...`), a positional command argument, a compose value written over
+several lines or as a YAML list of words, a plain `password: value` in a log line, and
+anything a workload prints in a form of its own are returned as they are.
 
 Tokens and SSH keys for git repositories and credentials are passed as tool arguments and
 sent to Arcane; Arcane does not return them afterwards.

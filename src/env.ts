@@ -13,18 +13,48 @@ const ENV_LIST_FIELDS = new Set(['env', 'Env', 'environment']);
 /** Response fields that hold compose file content. */
 const COMPOSE_FIELDS = new Set(['composeContent', 'overrideContent']);
 
-const SECRET_NAME = /KEY|TOKEN|SECRET|PASS|COOKIE|CREDENTIAL|AUTH|DSN|WEBHOOK/i;
+/** Response fields that hold a command line as a list of words. */
+const COMMAND_FIELDS = new Set(['cmd', 'Cmd', 'entrypoint', 'Entrypoint', 'command', 'Command', 'args', 'Args', 'test', 'Test']);
+/** Response fields that hold labels: a map of name to value. */
+const LABEL_FIELDS = new Set(['labels', 'Labels']);
 
-/** True when the name of a variable says its value is a credential. */
+/**
+ * True when the name of a variable, a label or a flag says its value is a credential.
+ * The name is read in segments (API_KEY, x.basicauth.password, --registry-token), so that
+ * AUTHOR, BYPASS, KEYBOARD or MONKEY_COUNT are not taken for one.
+ */
 export function isSecretName(name: string): boolean {
-  if (SECRET_NAME.test(name)) return true;
-  // DB_PWD is a password; PWD and OLDPWD are working directories.
-  return /PWD/i.test(name) && !/^(OLD)?PWD$/i.test(name);
+  const upper = name.toUpperCase();
+  if (/SECRET|CREDENTIAL|WEBHOOK|PASSW|PASSPHRASE|APIKEY/.test(upper)) return true;
+  if (upper === 'AUTHORIZATION') return true;
+  const segments = upper.split(/[^A-Z0-9]+/).filter(Boolean);
+  const last = segments.at(-1) ?? '';
+  // AUTH counts at the end of a name only (BASIC_AUTH, x.basicauth): GF_AUTH_ANONYMOUS_ENABLED and SSH_AUTH_SOCK are settings.
+  if (/AUTH$/.test(last) || last === 'AUTHORIZATION') return true;
+  return segments.some(
+    (segment) =>
+      /(KEY|KEYS|TOKEN|TOKENS|COOKIE|COOKIES)$/.test(segment) ||
+      segment === 'DSN' ||
+      (/PASS$/.test(segment) && segment !== 'BYPASS' && segment !== 'COMPASS') ||
+      // DB_PWD is a password; PWD and OLDPWD are working directories.
+      (/PWD$/.test(segment) && !/^(OLD)?PWD$/.test(upper)),
+  );
 }
 
-/** A value that only points at a variable (${DB_PASS}, $DB_PASS) holds nothing to hide. */
+/** A value that only points at a variable (${DB_PASS}, $DB_PASS) holds nothing to hide; one with a default does. */
 function isReference(value: string): boolean {
-  return /^["']?\$(\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)["']?$/.test(value.trim());
+  return /^["']?\$(\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)["']?$/.test(value.trim());
+}
+
+/** A switch says nothing about a credential, whatever its name. */
+function isSwitch(value: string): boolean {
+  return /^["']?(true|false|yes|no|on|off)["']?$/i.test(value.trim());
+}
+
+/** ${NAME:-default} and its relatives: the reference stays, the default is hidden. */
+function maskDefault(value: string): string | null {
+  const match = /^(["']?\$\{[A-Za-z_][A-Za-z0-9_]*:?[-+?])(.*)(\}["']?)$/.exec(value.trim());
+  return match && match[2] !== '' ? `${match[1]}${MASK}${match[3]}` : null;
 }
 
 /** scheme://user:password@host -> scheme://user:********@host */
@@ -33,8 +63,9 @@ export function maskUrlPasswords(text: string): string {
 }
 
 function maskValue(name: string, value: string): string {
-  if (value.trim() === '' || isReference(value)) return value;
-  return isSecretName(name) ? MASK : maskUrlPasswords(value);
+  if (value.trim() === '' || isReference(value) || isSwitch(value)) return value;
+  if (!isSecretName(name)) return maskUrlPasswords(value);
+  return maskDefault(value) ?? MASK;
 }
 
 const ASSIGNMENT = /^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_.-]*)(\s*=\s*)(.*)$/;
@@ -52,9 +83,9 @@ export function maskEnvContent(content: string): string {
 }
 
 const COMPOSE_LIST_ENTRY = /^(\s*-\s*["']?)([A-Za-z_][A-Za-z0-9_.-]*)(=)(.*?)(["']?\s*)$/;
-const COMPOSE_MAP_ENTRY = /^(\s*)([A-Z_][A-Z0-9_]*)(\s*:\s+)(.+)$/;
+const COMPOSE_MAP_ENTRY = /^(\s*)([A-Za-z_][A-Za-z0-9_.-]*)(\s*:\s+)(.+)$/;
 
-/** Compose content: "- NAME=value" entries, "NAME: value" entries with a name in capitals, and URL passwords. */
+/** Compose content: "- NAME=value" entries, "NAME: value" entries, and URL passwords. */
 export function maskComposeContent(content: string): string {
   return content
     .split('\n')
@@ -68,12 +99,34 @@ export function maskComposeContent(content: string): string {
     .join('\n');
 }
 
-/** Free text such as log lines: NAME=value pairs with a credential name, and URL passwords. */
+// "Authorization=Bearer <value>": the scheme word is not the credential, the word after it is.
+const hides = (name: string, value: string): boolean => isSecretName(name) && !isReference(value) && !isSwitch(value) && !/^(bearer|basic|token)$/i.test(value);
+
+/**
+ * Free text such as log lines and command lines: NAME=value pairs, "name":"value" in JSON,
+ * --flag value, an Authorization value, and URL passwords.
+ */
 export function maskText(text: string): string {
-  const pairs = text.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=("[^"\n]*"|'[^'\n]*'|[^\s"',;&]+)/g, (whole, name: string, value: string) =>
-    isSecretName(name) && !isReference(value) ? `${name}=${MASK}` : whole,
+  return maskUrlPasswords(
+    text
+      .replace(/(^|[\s"'])(--?[A-Za-z][A-Za-z0-9_-]*)([= ])("[^"\n]*"|'[^'\n]*'|[^\s"',;&]+)/g, (whole, lead: string, flag: string, gap: string, value: string) =>
+        hides(flag, value) && !value.startsWith('-') ? `${lead}${flag}${gap}${MASK}` : whole,
+      )
+      .replace(/\b([A-Za-z_][A-Za-z0-9_]*)=("[^"\n]*"|'[^'\n]*'|[^\s"',;&]+)/g, (whole, name: string, value: string) => (hides(name, value) ? `${name}=${MASK}` : whole))
+      .replace(/"([A-Za-z_][A-Za-z0-9_.-]*)"(\s*:\s*)"((?:[^"\\\n]|\\.)*)"/g, (whole, name: string, colon: string, value: string) =>
+        value !== '' && hides(name, value) ? `"${name}"${colon}"${MASK}"` : whole,
+      )
+      .replace(/\b(Authorization\s*[:=]\s*["']?(?:Bearer|Basic|Token)?\s*)([^\s"',;]+)/gi, (_whole, lead: string) => `${lead}${MASK}`),
   );
-  return maskUrlPasswords(pairs);
+}
+
+/** A command line as a list of words: the word after a credential flag, and whatever maskText finds in each word. */
+function maskCommand(words: string[]): string[] {
+  return words.map((word, index) => {
+    const previous = words[index - 1];
+    if (previous !== undefined && /^--?[A-Za-z]/.test(previous) && !previous.includes('=') && !word.startsWith('-') && hides(previous, word)) return MASK;
+    return maskText(word);
+  });
 }
 
 function isScalarMap(value: unknown): value is Record<string, string | number | boolean | null> {
@@ -89,7 +142,9 @@ export function maskResponse(value: unknown): unknown {
       if (typeof field === 'string' && ENV_FILE_FIELDS.has(name)) out[name] = maskEnvContent(field);
       else if (typeof field === 'string' && COMPOSE_FIELDS.has(name)) out[name] = maskComposeContent(field);
       else if (ENV_LIST_FIELDS.has(name) && Array.isArray(field) && field.every((entry) => typeof entry === 'string')) out[name] = field.map(maskAssignment);
-      else if (ENV_LIST_FIELDS.has(name) && isScalarMap(field)) {
+      else if (COMMAND_FIELDS.has(name) && Array.isArray(field) && field.every((entry) => typeof entry === 'string')) out[name] = maskCommand(field);
+      else if (COMMAND_FIELDS.has(name) && typeof field === 'string') out[name] = maskText(field);
+      else if ((ENV_LIST_FIELDS.has(name) || LABEL_FIELDS.has(name)) && isScalarMap(field)) {
         out[name] = Object.fromEntries(Object.entries(field).map(([key, entry]) => [key, typeof entry === 'string' ? maskValue(key, entry) : entry]));
       } else out[name] = maskResponse(field);
     }
@@ -100,7 +155,7 @@ export function maskResponse(value: unknown): unknown {
 
 /** True when text anywhere in the arguments carries a masked value, which must never be stored as the real one. */
 export function hasMaskedValue(value: unknown): boolean {
-  if (typeof value === 'string') return /[=:]\s*["']?\*{8}/.test(value);
+  if (typeof value === 'string') return /[=:\-]\s*["']?\*{8}/.test(value);
   if (Array.isArray(value)) return value.some(hasMaskedValue);
   if (value && typeof value === 'object') return Object.values(value).some(hasMaskedValue);
   return false;

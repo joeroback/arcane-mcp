@@ -4,6 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { isSecretName, maskEnvContent, maskText } from '../src/env.js';
 import { allTools, createServer } from '../src/server.js';
 
 // A stand-in for Arcane: records every request and answers from a table.
@@ -284,6 +285,52 @@ describe('feedback round 2: container env, wider names, URL passwords, compose a
       'starting with API_TOKEN=******** PORT=8080\nconnecting to postgres://app:********@db/app\nrequest id=7 status=200\npassword=******** done',
     );
     expect((await call(client, 'container_logs', { container_id: 'c1', show_env_values: true })).text).toBe(logs);
+  });
+});
+
+describe('feedback round 3: name segments, switches, defaults, commands, labels, log formats', () => {
+  it('reads names in segments and leaves switches visible', () => {
+    const masked = ['API_KEY', 'APIKEY', 'PGPASSWORD', 'SMTP_PASS', 'PGPASS', 'DB_PWD', 'BASIC_AUTH', 'AUTHORIZATION', 'SESSION_COOKIE', 'SENTRY_DSN', 'DISCORD_WEBHOOK_URL', 'CLIENT_SECRET', 'GITHUB_TOKEN', 'x.basicauth.password', '--registry-token', 'AWS_CREDENTIALS'];
+    const shown = ['AUTHOR', 'ENABLE_AUTHOR', 'SSH_AUTH_SOCK', 'GF_AUTH_ANONYMOUS_ENABLED', 'BYPASS', 'COMPASS_URL', 'PWD', 'OLDPWD', 'KEYBOARD', 'TOKENIZER', 'PORT', 'DSNAME', 'PASSENGER_COUNT'];
+    expect(masked.filter((name) => !isSecretName(name))).toEqual([]);
+    expect(shown.filter((name) => isSecretName(name))).toEqual([]);
+    expect(maskEnvContent('ENABLE_AUTH=true\nREQUIRE_TOKEN=false\nUSE_API_KEY="yes"\nENABLE_AUTH=ldap-secret')).toBe('ENABLE_AUTH=true\nREQUIRE_TOKEN=false\nUSE_API_KEY="yes"\nENABLE_AUTH=********');
+  });
+
+  it('masks the default of a variable reference and lowercase compose keys', async () => {
+    const compose = ['    environment:', '      - DB_PASSWORD=${DB_PASSWORD:-fake-default}', '      - API_KEY=${API_KEY}', '      DB_PASSWORD: "${DB_PASSWORD:-fake-default}"', '      password: fake123', '      author: someone', '      auth_enabled: true'].join('\n');
+    const masked = ['    environment:', '      - DB_PASSWORD=${DB_PASSWORD:-********}', '      - API_KEY=${API_KEY}', '      DB_PASSWORD: "${DB_PASSWORD:-********}"', '      password: ********', '      author: someone', '      auth_enabled: true'].join('\n');
+    replies.set('GET /api/agents/0/projects/p1', { body: JSON.stringify({ success: true, data: { composeContent: compose } }) });
+    const client = await connect();
+    expect(JSON.parse((await call(client, 'project_get', { project_id: 'p1' })).text).data.composeContent).toBe(masked);
+    seen.length = 0;
+    expect((await call(client, 'project_update', { project_id: 'p1', compose_content: masked })).isError).toBe(true);
+    expect(seen).toEqual([]);
+  });
+
+  it('masks credential flags in command lines and credential-named labels', async () => {
+    const container = {
+      config: { cmd: ['run', '--token', 'fake123', '--port', '8080', '--api-key=fake456', '-v'], entrypoint: ['/bin/app', '--password', 'fake789'], healthcheck: { test: ['CMD', 'curl', '--user-token', 'fake000', 'http://u:pw@localhost/'] } },
+      command: 'run --token fake123 --port 8080',
+      labels: { 'x.basicauth.password': 'fake123', 'traefik.http.routers.web.rule': 'Host(`a.b`)', 'com.docker.compose.project': 'web', 'auth.enabled': 'true' },
+    };
+    replies.set('GET /api/agents/0/containers/c1', { body: JSON.stringify({ success: true, data: container }) });
+    const client = await connect();
+    expect(JSON.parse((await call(client, 'container_get', { container_id: 'c1' })).text).data).toEqual({
+      config: { cmd: ['run', '--token', '********', '--port', '8080', '--api-key=********', '-v'], entrypoint: ['/bin/app', '--password', '********'], healthcheck: { test: ['CMD', 'curl', '--user-token', '********', 'http://u:********@localhost/'] } },
+      command: 'run --token ******** --port 8080',
+      labels: { 'x.basicauth.password': '********', 'traefik.http.routers.web.rule': 'Host(`a.b`)', 'com.docker.compose.project': 'web', 'auth.enabled': 'true' },
+    });
+    expect(JSON.parse((await call(client, 'container_get', { container_id: 'c1', show_env_values: true })).text).data).toEqual(container);
+  });
+
+  it('masks JSON pairs and Authorization values in log lines', () => {
+    expect(maskText('{"token":"fake123","user":"bob","enabled":"true"}')).toBe('{"token":"********","user":"bob","enabled":"true"}');
+    expect(maskText('> Authorization: Bearer fake123\n> Accept: */*')).toBe('> Authorization: Bearer ********\n> Accept: */*');
+    expect(maskText('authorization=Basic dTpw next')).toBe('authorization=Basic ******** next');
+    expect(maskText('GET /items?page=2 took 3ms author=bob --verbose --count 3')).toBe('GET /items?page=2 took 3ms author=bob --verbose --count 3');
+    // A known limit: a plain "name: value" in a log line is left as it is.
+    expect(maskText('password: fake123')).toBe('password: fake123');
   });
 });
 
