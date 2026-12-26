@@ -1,6 +1,7 @@
 name: Release
 
-# Pushing a tag vX.Y.Z runs every test and then publishes that version to npm.
+# Pushing a tag vX.Y.Z runs every test, publishes that version to npm and then creates
+# a GitHub release with generated notes.
 # Publishing uses npm trusted publishing (OIDC): no token is stored in this repository.
 on:
   push:
@@ -37,3 +38,15 @@ jobs:
       - run: npm install -g npm@latest
       - run: npm ci
       - run: npm publish
+
+  github-release:
+    name: Create GitHub release
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release with generated notes
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
