@@ -71,7 +71,7 @@ export const showEnvArg = {
   show_env_values: z
     .boolean()
     .default(false)
-    .describe('Return env file content with every value. By default the values of variables named like a credential (KEY, TOKEN, SECRET, PASSWORD, COOKIE) are masked.'),
+    .describe('Return every value as it is. By default the values of variables named like a credential (KEY, TOKEN, SECRET, PASSWORD, AUTH, ...) and passwords inside URLs are shown as ********.'),
 };
 
 /** Argument of the list tools: the short row by default, Arcane's whole answer on request. */

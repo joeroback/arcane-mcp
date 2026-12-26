@@ -8,28 +8,23 @@ Built against Arcane v3.5.0. Licensed under Apache-2.0. Not affiliated with the 
 
 ## Setup
 
-You need Node.js 20 or later, the address of your Arcane instance, and an Arcane API key
-(create one in Arcane's web UI).
+You need Node.js 20 or later with `npx`, the address of your Arcane instance, and an Arcane
+API key (create one in Arcane's web UI).
 
-### Claude Code
-
-```sh
-claude mcp add --transport stdio arcane \
-  --env ARCANE_URL=http://your-arcane-host:3552 \
-  --env ARCANE_API_KEY=your-api-key \
-  -- npx -y @joeroback/arcane-mcp
-```
+The package is not on npm yet, so `npx` installs it straight from GitHub. The part after `#`
+is a release tag; use `#trunk` for the latest commit.
 
 ### Claude Desktop
 
-Add this to `claude_desktop_config.json` (Settings > Developer > Edit Config):
+Open `claude_desktop_config.json` (Settings > Developer > Edit Config; on macOS it is
+`~/Library/Application Support/Claude/claude_desktop_config.json`) and add the `arcane` entry:
 
 ```json
 {
   "mcpServers": {
     "arcane": {
       "command": "npx",
-      "args": ["-y", "@joeroback/arcane-mcp"],
+      "args": ["-y", "github:joeroback/arcane-mcp#v0.3.0"],
       "env": {
         "ARCANE_URL": "http://your-arcane-host:3552",
         "ARCANE_API_KEY": "your-api-key"
@@ -39,9 +34,31 @@ Add this to `claude_desktop_config.json` (Settings > Developer > Edit Config):
 }
 ```
 
-Until the package is published to npm, replace `@joeroback/arcane-mcp` with
-`github:joeroback/arcane-mcp#v0.2.0` (a release tag; `#trunk` is the latest commit), or run it from a checkout:
-`npm install`, then use `"command": "node", "args": ["/path/to/arcane-mcp/dist/index.js"]`.
+Then quit and reopen Claude Desktop.
+
+### Claude Code
+
+```sh
+claude mcp add --transport stdio arcane \
+  --env ARCANE_URL=http://your-arcane-host:3552 \
+  --env ARCANE_API_KEY=your-api-key \
+  -- npx -y "github:joeroback/arcane-mcp#v0.3.0"
+```
+
+### Notes on installing from GitHub
+
+- The first start clones and builds the server, which takes a while. Run
+  `npx -y "github:joeroback/arcane-mcp#v0.3.0" --version` once in a terminal first, so the
+  client finds it already cached.
+- To move to a newer release, change the tag in the config. If you use `#trunk`, `npx` keeps
+  its cached copy: clear it with `npx clear-npx-cache` to pick up new commits.
+- If the client reports that `npx` was not found, put the full path printed by `which npx`
+  in `"command"`.
+- From a checkout instead: `npm install`, then `"command": "node"` with
+  `"args": ["/path/to/arcane-mcp/dist/index.js"]`.
+
+Once the package is published to npm, `github:joeroback/arcane-mcp#v0.3.0` can be replaced by
+`@joeroback/arcane-mcp`.
 
 ## Configuration
 
@@ -73,11 +90,22 @@ can ask before running them. The server itself adds no confirmation step.
 
 List tools return a short row per item by default; pass `verbose: true` for Arcane's full rows.
 
-Env file content (`envContent` and `preDeployEnv` of git syncs, the `.env` of projects) is
-returned with the values of variables named like a credential (`KEY`, `TOKEN`, `SECRET`,
-`PASS`, `COOKIE`, `CREDENTIAL`) shown as `********`. `git_sync_get`, `project_get` and
-`arcane_api_request` take `show_env_values: true` to return the real content, and a masked
-value is refused when it is sent back in an update.
+Credentials are masked in what the tools return, by the name of the variable only:
+
+- A value is shown as `********` when its variable name contains `KEY`, `TOKEN`, `SECRET`,
+  `PASS`, `COOKIE`, `CREDENTIAL`, `AUTH`, `DSN`, `WEBHOOK` or `PWD` (but not the working
+  directory variables `PWD` and `OLDPWD`).
+- The password inside a URL is masked wherever it stands: `postgres://user:********@host/db`.
+- A value that only refers to a variable (`${DB_PASS}`) is left as it is.
+
+This covers env file content (`envContent`, `preDeployEnv`, a project's `.env`), container
+environments (`env`, `environment`), compose file content (`- NAME=value` and `NAME: value`
+entries) and `container_logs` (`NAME=value` pairs). `git_sync_get`, `project_get`,
+`container_get`, `container_logs` and `arcane_api_request` take `show_env_values: true` to
+return everything as it is, and an update that contains a masked value is refused.
+
+It is a filter by name, not a guarantee: a secret under an ordinary name, or printed by a
+workload in another form, is returned as it is.
 
 Tokens and SSH keys for git repositories and credentials are passed as tool arguments and
 sent to Arcane; Arcane does not return them afterwards.
@@ -99,5 +127,5 @@ npm test        # builds, then runs the tests against a stand-in Arcane
 `npm run build` generates `spec/operations.json` from it, the index `arcane_api_search` uses.
 To add a tool, add an entry to the matching file in `src/tools/`.
 
-Releases are git tags: bump the version with `npm version minor` (or `patch`), which commits
-and tags `vX.Y.Z`, then `git push --follow-tags`.
+Releases are git tags: update the tag in the Setup section, bump the version with
+`npm version minor` (or `patch`), which commits and tags `vX.Y.Z`, then `git push --follow-tags`.

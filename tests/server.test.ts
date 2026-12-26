@@ -187,7 +187,7 @@ describe('feedback: env masking, default branch, compact lists, backup tools', (
     ] as const) {
       const result = await call(client, name, args);
       expect(result.isError, name).toBe(true);
-      expect(result.text).toContain('masked env value');
+      expect(result.text).toContain('masked value');
     }
     expect(seen).toEqual([]);
     // Real content goes through.
@@ -241,6 +241,49 @@ describe('feedback: env masking, default branch, compact lists, backup tools', (
       'POST /api/agents/0/gitops/syncs/s1/backup/resolve {"strategy":"use_arcane"}',
       'POST /api/agents/0/gitops/syncs/import [{"syncName":"web","gitRepo":"https://example.com/r.git","branch":"main","dockerComposePath":"compose.yaml"}]',
     ]);
+  });
+});
+
+describe('feedback round 2: container env, wider names, URL passwords, compose and logs', () => {
+  it('masks credential-named entries of a container environment, in a list and in a map', async () => {
+    const container = { id: 'c1', config: { env: ['API_TOKEN=x', 'PATH=/usr/bin', 'PWD=/app', 'DB_PWD=p', 'DATABASE_URL=postgres://app:s3cret@db:5432/app', 'BASIC_AUTH=u:p', 'SENTRY_DSN=https://k@sentry.io/1', 'DISCORD_WEBHOOK=https://d/x', 'REF=${DB_PASSWORD}'] }, environment: { GF_SECURITY_ADMIN_PASSWORD: 'admin', TZ: 'UTC' } };
+    replies.set('GET /api/agents/0/containers/c1', { body: JSON.stringify({ success: true, data: container }) });
+    const client = await connect();
+    const expected = {
+      id: 'c1',
+      config: { env: ['API_TOKEN=********', 'PATH=/usr/bin', 'PWD=/app', 'DB_PWD=********', 'DATABASE_URL=postgres://app:********@db:5432/app', 'BASIC_AUTH=********', 'SENTRY_DSN=********', 'DISCORD_WEBHOOK=********', 'REF=${DB_PASSWORD}'] },
+      environment: { GF_SECURITY_ADMIN_PASSWORD: '********', TZ: 'UTC' },
+    };
+    expect(JSON.parse((await call(client, 'container_get', { container_id: 'c1' })).text).data).toEqual(expected);
+    expect(JSON.parse((await call(client, 'arcane_api_request', { method: 'GET', path: '/agents/0/containers/c1' })).text).data).toEqual(expected);
+    expect(JSON.parse((await call(client, 'container_get', { container_id: 'c1', show_env_values: true })).text).data).toEqual(container);
+  });
+
+  it('masks compose content and refuses to write a masked compose file back', async () => {
+    const compose = ['services:', '  db:', '    image: postgres:16', '    environment:', '      POSTGRES_PASSWORD: example', '      POSTGRES_DB: app', '      - API_KEY=abc', '      - "SMTP_PASS=x y"', '      - TZ=UTC', '      - URL=redis://default:pw@cache:6379', '      - REF=${API_KEY}', 'secrets:', '  db_password:', '    file: ./pw.txt'].join('\n');
+    const masked = ['services:', '  db:', '    image: postgres:16', '    environment:', '      POSTGRES_PASSWORD: ********', '      POSTGRES_DB: app', '      - API_KEY=********', '      - "SMTP_PASS=********"', '      - TZ=UTC', '      - URL=redis://default:********@cache:6379', '      - REF=${API_KEY}', 'secrets:', '  db_password:', '    file: ./pw.txt'].join('\n');
+    replies.set('GET /api/agents/0/projects/p1', { body: JSON.stringify({ success: true, data: { id: 'p1', composeContent: compose, overrideContent: compose } }) });
+    const client = await connect();
+    const shown = JSON.parse((await call(client, 'project_get', { project_id: 'p1' })).text).data;
+    expect(shown.composeContent).toBe(masked);
+    expect(shown.overrideContent).toBe(masked);
+    expect(JSON.parse((await call(client, 'project_get', { project_id: 'p1', show_env_values: true })).text).data.composeContent).toBe(compose);
+
+    seen.length = 0;
+    expect((await call(client, 'project_update', { project_id: 'p1', compose_content: masked })).isError).toBe(true);
+    expect(seen).toEqual([]);
+    expect((await call(client, 'project_update', { project_id: 'p1', compose_content: compose })).isError).toBe(false);
+    expect(seen.length).toBe(1);
+  });
+
+  it('masks credential pairs and URL passwords in container logs', async () => {
+    const logs = 'starting with API_TOKEN=abc123 PORT=8080\nconnecting to postgres://app:s3cret@db/app\nrequest id=7 status=200\npassword="two words" done';
+    replies.set('GET /api/agents/0/containers/c1/logs/download', { type: 'application/octet-stream', body: logs });
+    const client = await connect();
+    expect((await call(client, 'container_logs', { container_id: 'c1' })).text).toBe(
+      'starting with API_TOKEN=******** PORT=8080\nconnecting to postgres://app:********@db/app\nrequest id=7 status=200\npassword=******** done',
+    );
+    expect((await call(client, 'container_logs', { container_id: 'c1', show_env_values: true })).text).toBe(logs);
   });
 });
 

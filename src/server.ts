@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ArcaneClient } from './client.js';
-import { hasMaskedValue, maskEnvFields } from './env.js';
+import { hasMaskedValue, maskResponse, maskText } from './env.js';
 import { apiTools } from './tools/api.js';
 import type { Context, Tool } from './tools/define.js';
 import { containerTools, imageTools, networkTools, volumeTools } from './tools/docker.js';
@@ -43,11 +43,11 @@ export function createServer(options: ServerOptions): McpServer {
         try {
           // A value that was masked on the way out must not come back in as the real one.
           if (tool.kind !== 'read' && hasMaskedValue(args)) {
-            throw new Error('The arguments contain a masked env value (********). Read the real content first with show_env_values: true, then send that.');
+            throw new Error('The arguments contain a masked value (********). Read the real content first with show_env_values: true, then send that.');
           }
           const result = await tool.run(ctx, args);
           const showEnv = (args as { show_env_values?: boolean } | undefined)?.show_env_values === true;
-          return { content: [{ type: 'text' as const, text: render(showEnv ? result : maskEnvFields(result)) }] };
+          return { content: [{ type: 'text' as const, text: render(showEnv ? result : typeof result === 'string' ? maskText(result) : maskResponse(result)) }] };
         } catch (error) {
           return { content: [{ type: 'text' as const, text: error instanceof Error ? error.message : String(error) }], isError: true };
         }

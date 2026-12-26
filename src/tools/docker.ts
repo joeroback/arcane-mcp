@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { body, compact, env, environmentArg, listArgs, listQuery, seg, tool, verboseArg, type Tool } from './define.js';
+import { body, compact, env, environmentArg, listArgs, listQuery, seg, showEnvArg, tool, verboseArg, type Tool } from './define.js';
 
 // Containers, images, volumes and networks of one environment.
 
@@ -23,17 +23,17 @@ export const containerTools: Tool[] = [
   tool({
     name: 'container_get',
     title: 'Get container',
-    description: 'Get the details of one container: configuration, state, mounts, networks.',
+    description: 'Get the details of one container: configuration, state, mounts, networks. Credential-named environment variables are masked unless show_env_values is true.',
     kind: 'read',
-    input: { ...environmentArg, container_id: containerId },
+    input: { ...environmentArg, container_id: containerId, ...showEnvArg },
     run: (ctx, args) => ctx.client.request('GET', `${env(ctx, args)}/containers/${seg(args.container_id)}`),
   }),
   tool({
     name: 'container_logs',
     title: 'Get container logs',
-    description: 'Get the last lines of the logs of a container.',
+    description: 'Get the last lines of the logs of a container. NAME=value pairs with a credential name and passwords inside URLs are masked unless show_env_values is true; anything else a workload prints is returned as it is.',
     kind: 'read',
-    input: { ...environmentArg, container_id: containerId, tail: z.number().int().min(1).max(2000).default(200).describe('Number of lines from the end (default 200).') },
+    input: { ...environmentArg, container_id: containerId, tail: z.number().int().min(1).max(2000).default(200).describe('Number of lines from the end (default 200).'), ...showEnvArg },
     run: async (ctx, args) => {
       const logs = await ctx.client.request('GET', `${env(ctx, args)}/containers/${seg(args.container_id)}/logs/download`);
       const text = typeof logs === 'string' ? logs : JSON.stringify(logs ?? '');

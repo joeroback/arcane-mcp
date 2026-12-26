@@ -22,7 +22,7 @@ export const projectTools: Tool[] = [
   tool({
     name: 'project_get',
     title: 'Get project',
-    description: 'Get one project: status, services, and the content of its compose and .env files.',
+    description: 'Get one project: status, services, and the content of its compose and .env files. Credential-named values and passwords inside URLs are masked unless show_env_values is true; read with show_env_values before editing a file.',
     kind: 'read',
     input: { ...environmentArg, project_id: projectId, ...showEnvArg },
     run: (ctx, args) => ctx.client.request('GET', path(ctx, args)),
