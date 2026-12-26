@@ -1,0 +1,48 @@
+# The stack of the live tests: Arcane with the host's Docker, and a Gitea server to sync with.
+# Started by .github/workflows/ci.yml; see tests/live/README.md to run it yourself.
+services:
+  arcane:
+    # Pinned to the Arcane version spec/arcane-openapi-v3.5.0.json describes.
+    image: getarcaneapp/manager:v3.5.0
+    ports:
+      - '127.0.0.1:3552:3552'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - arcane-data:/app/data
+      # Compose resolves project paths on the host, so the directory has the same path inside.
+      - ${ARCANE_PROJECTS_DIRECTORY}:${ARCANE_PROJECTS_DIRECTORY}
+    environment:
+      - ARCANE_ENCRYPTION_KEY=${ARCANE_ENCRYPTION_KEY}
+      - ARCANE_PROJECTS_DIRECTORY=${ARCANE_PROJECTS_DIRECTORY}
+      - ARCANE_ADMIN_STATIC_API_KEY=${ARCANE_API_KEY}
+      - ARCANE_APP_URL=http://127.0.0.1:3552
+      - ARCANE_ANALYTICS_ENABLED=false
+      - ARCANE_UPDATE_CHECK_ENABLED=false
+      - TZ=UTC
+    cgroup: host
+    healthcheck:
+      test: ['CMD', './arcane', 'health', '--timeout', '2s']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  gitea:
+    image: gitea/gitea:1.22
+    ports:
+      - '127.0.0.1:3000:3000'
+    environment:
+      - GITEA__security__INSTALL_LOCK=true
+      - GITEA__server__ROOT_URL=http://gitea:3000/
+      - GITEA__server__DISABLE_SSH=true
+      - GITEA__database__DB_TYPE=sqlite3
+      - GITEA__service__DISABLE_REGISTRATION=true
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', 'http://localhost:3000/api/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+volumes:
+  arcane-data:
