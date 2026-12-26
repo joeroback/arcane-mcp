@@ -9,6 +9,8 @@ git repositories, git syncs (GitOps), compose projects, containers, images, volu
 
 Built against Arcane v3.5.0. Licensed under Apache-2.0. Not affiliated with the Arcane project.
 
+This project is coded entirely with [Claude](https://claude.com/claude-code).
+
 ## Setup
 
 You need Node.js 20 or later with `npx`, the address of your Arcane instance, and an Arcane
