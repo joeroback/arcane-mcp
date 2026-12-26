@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [trunk]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and stand-in tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  live:
+    name: Live tests (Arcane + Gitea)
+    runs-on: ubuntu-latest
+    env:
+      ARCANE_PROJECTS_DIRECTORY: /tmp/arcane-mcp-live/projects
+      GITEA_USER: ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Make throwaway credentials
+        run: |
+          mkdir -p "$ARCANE_PROJECTS_DIRECTORY"
+          key="arc_$(openssl rand -hex 32)"; enc="$(openssl rand -hex 16)"; pw="$(openssl rand -hex 12)"
+          echo "::add-mask::$key"; echo "::add-mask::$enc"; echo "::add-mask::$pw"
+          { echo "ARCANE_API_KEY=$key"; echo "ARCANE_ENCRYPTION_KEY=$enc"; echo "GITEA_PASSWORD=$pw"; } >> "$GITHUB_ENV"
+      - name: Start Arcane and Gitea
+        run: docker compose -f tests/live/compose.yaml up -d --wait --wait-timeout 180
+      - name: Create the Gitea user
+        run: >
+          docker compose -f tests/live/compose.yaml exec -T -u git gitea
+          gitea admin user create --username "$GITEA_USER" --password "$GITEA_PASSWORD"
+          --email ci@example.invalid --admin --must-change-password=false
+      - name: Live tests
+        run: npm run test:live
+        env:
+          ARCANE_URL: http://127.0.0.1:3552
+          GITEA_URL: http://127.0.0.1:3000
+      - name: Logs of Arcane and Gitea
+        if: failure()
+        run: docker compose -f tests/live/compose.yaml logs --no-color --tail 300
