@@ -13,7 +13,7 @@ This project is coded entirely with [Claude](https://claude.com/claude-code).
 
 ## Setup
 
-You need Node.js 20 or later with `npx`, the address of your Arcane instance, and an Arcane
+You need Node.js 20.3 or later with `npx`, the address of your Arcane instance, and an Arcane
 API key (create one in Arcane's web UI).
 
 There are two ways to install it. Both are started by `npx` from the MCP client's config;
@@ -111,6 +111,7 @@ Notes for the GitHub method:
 | `ARCANE_API_KEY` | Arcane API key, sent as the `X-API-Key` header | required |
 | `ARCANE_ENVIRONMENT_ID` | Environment used when a tool call names none | `0` (the local environment) |
 | `ARCANE_READ_ONLY` | `true` offers only the tools that read | `false` |
+| `ARCANE_MAX_RESPONSE_BYTES` | Largest ordinary answer of Arcane that is read; logs and progress streams are not limited by it | `10485760` (10 MiB) |
 
 ## Tools
 
@@ -128,8 +129,18 @@ Notes for the GitHub method:
 | Everything else | `arcane_api_search` finds any endpoint in Arcane's OpenAPI document; `arcane_api_request` calls it |
 
 Each tool is a thin call to one Arcane endpoint and returns Arcane's JSON answer. Tools that
-only read are marked read-only and tools that delete are marked destructive, so the client
-can ask before running them. The server itself adds no confirmation step.
+only read are marked read-only. Tools that can remove or interrupt something are marked
+destructive, so the client can ask before running them: besides those that delete, these are
+`container_action`, `project_action`, `project_deploy` and `arcane_api_request`. The server
+itself adds no confirmation step.
+
+`container_logs`, `project_deploy` and `image_pull` return the end of long output, up to about
+100,000 characters, and say how much was left out. A deployment or pull that Arcane reports as
+failed is a tool error. When the client cancels a call, the request to Arcane is ended too;
+Arcane still finishes a deployment or pull it has already started.
+
+Redirects are not followed, so that the API key is only sent to `ARCANE_URL`. If Arcane is
+behind a proxy that redirects, for example from http to https, set the final address.
 
 List tools return a short row per item by default; pass `verbose: true` for Arcane's full rows.
 
@@ -149,9 +160,12 @@ This covers env file content (`envContent`, `preDeployEnv`, a project's `.env`),
 environments (`env`, `environment`), labels, command lines (`cmd`, `entrypoint`, `command`,
 a healthcheck `test`: the word after a flag such as `--token`), compose file content
 (`- NAME=value` and `name: value` entries) and `container_logs` (`NAME=value` pairs,
-`"name":"value"` in JSON, `--flag value`, an `Authorization` value). `git_sync_get`, `project_get`,
+`"name":"value"` in JSON, `--flag value`, an `Authorization` value). Messages (fields ending in
+`error`, `message`, `reason` or `detail`) and Arcane's errors are masked like logs; errors are
+masked even with `show_env_values`. In every other field only URL passwords are. `git_sync_get`, `project_get`,
 `container_get`, `container_logs` and `arcane_api_request` take `show_env_values: true` to
-return everything as it is, and an update that contains a masked value is refused.
+return everything as it is. Any change whose arguments contain `********` (exactly eight
+asterisks) is refused, so that a masked value cannot overwrite the real one.
 
 It is a filter by name, not a guarantee. A word that merely ends like a credential name
 (`MONKEY`, `TURKEY`) is masked too. Known limits: a secret under an ordinary name
@@ -174,6 +188,7 @@ started until `project_deploy`, or until the sync is created with `redeploy_poli
 
 ```sh
 npm install        # also builds dist/
+npm run typecheck  # checks the types of the source and the tests
 npm test           # builds, then runs the quick tests against a stand-in Arcane
 npm run test:live  # every tool against a real Arcane and Gitea; see tests/live/README.md
 ```
@@ -187,7 +202,7 @@ To add a tool, add an entry to the matching file in `src/tools/` and call it in
 
 Every push to `trunk` and every pull request runs two jobs (`.github/workflows/ci.yml`):
 
-- the quick tests against a stand-in Arcane;
+- the type check and the quick tests against a stand-in Arcane;
 - the live tests: Arcane v3.5.0 with Docker and a Gitea server are started in the job, and
   every tool is called against them (deploy and backup git syncs, projects, containers,
   images, volumes, networks).

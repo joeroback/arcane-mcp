@@ -18,11 +18,11 @@
   },
   "files": ["dist", "spec/operations.json", "LICENSE", "NOTICE", "LICENSES"],
   "engines": {
-    "node": ">=20"
+    "node": ">=20.3"
   },
   "scripts": {
     "build": "node scripts/build-operations.mjs && tsc",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -p tsconfig.test.json",
     "test": "npm run build && vitest run",
     "test:live": "npm run build && vitest run --config vitest.live.config.ts",
     "prepare": "npm run build",

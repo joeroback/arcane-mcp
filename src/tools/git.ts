@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ArcaneError } from '../client.js';
+import type { Answer, Branch, RepositoryRow, SyncRow } from '../types.js';
 import { PROJECT_DELETE_HINT, body, compact, env, environmentArg, extraArg, listArgs, listQuery, seg, showEnvArg, tool, verboseArg, type Tool } from './define.js';
 
 // Git repositories and credentials belong to the whole Arcane instance.
@@ -21,7 +22,9 @@ const repositoryFields = {
   ...extraArg,
 };
 
-function repositoryBody(args: Record<string, any>): Record<string, unknown> {
+type Args = { extra?: Record<string, unknown>; [name: string]: unknown };
+
+function repositoryBody(args: Args): Record<string, unknown> {
   return body(
     {
       name: args.name,
@@ -51,7 +54,7 @@ const credentialFields = {
   ssh_key_passphrase: z.string().optional().describe('Passphrase of the private key, if it has one.'),
 };
 
-function credentialBody(args: Record<string, any>): Record<string, unknown> {
+function credentialBody(args: Args): Record<string, unknown> {
   return body({
     name: args.name,
     authType: args.auth_type,
@@ -80,7 +83,7 @@ const syncFields = {
   ...extraArg,
 };
 
-function syncBody(args: Record<string, any>): Record<string, unknown> {
+function syncBody(args: Args): Record<string, unknown> {
   return body(
     {
       name: args.name,
@@ -121,7 +124,7 @@ export const gitTools: Tool[] = [
     kind: 'read',
     input: { ...listArgs, ...verboseArg },
     run: async (ctx, args) =>
-      compact(await ctx.client.request('GET', '/gitops/repositories', { query: listQuery(args) }), args.verbose, (r) => ({
+      compact<RepositoryRow>(await ctx.client.request('GET', '/gitops/repositories', { query: listQuery(args) }), args.verbose, (r) => ({
         id: r.id, name: r.name, url: r.url, authType: r.authType, enabled: r.enabled, provider: r.provider, credentialId: r.credentialId, description: r.description,
       })),
   }),
@@ -188,8 +191,8 @@ export const gitTools: Tool[] = [
       let branch = args.branch;
       if (!branch) {
         // Arcane requires a branch here, so look the default one up.
-        const answer = (await ctx.client.request('GET', `${repository}/branches`)) as any;
-        const branches: { name: string; isDefault?: boolean }[] = answer?.data?.branches ?? answer?.branches ?? [];
+        const answer = (await ctx.client.request('GET', `${repository}/branches`)) as (Answer<{ branches?: Branch[] }> & { branches?: Branch[] }) | null;
+        const branches = answer?.data?.branches ?? answer?.branches ?? [];
         branch = (branches.find((candidate) => candidate.isDefault) ?? branches[0])?.name;
         if (!branch) throw new Error('The repository reports no branches; give the branch argument.');
       }
@@ -253,7 +256,7 @@ export const gitTools: Tool[] = [
       ...verboseArg,
     },
     run: async (ctx, args) =>
-      compact(
+      compact<SyncRow>(
         await ctx.client.request('GET', `${env(ctx, args)}/gitops/syncs`, { query: { ...listQuery(args), repositoryId: args.repository_id, projectId: args.project_id } }),
         args.verbose,
         (s) => ({
@@ -322,10 +325,10 @@ export const gitTools: Tool[] = [
     },
     run: async (ctx, args) => {
       // Arcane's own flag (removeStack) only removes a swarm stack. A compose project is deleted here, after the sync.
-      let sync: { projectId?: string; projectName?: string; targetType?: string } = {};
-      if (args.remove_project) sync = ((await ctx.client.request('GET', syncPath(ctx, args))) as any)?.data ?? {};
+      let sync: SyncRow = {};
+      if (args.remove_project) sync = ((await ctx.client.request('GET', syncPath(ctx, args))) as Answer<SyncRow> | null)?.data ?? {};
       const swarm = sync.targetType === 'swarm_stack';
-      const answer = (await ctx.client.request('DELETE', syncPath(ctx, args), { query: { removeStack: (args.remove_project && swarm) || undefined } })) as any;
+      const answer = (await ctx.client.request('DELETE', syncPath(ctx, args), { query: { removeStack: (args.remove_project && swarm) || undefined } })) as Answer<{ message?: string }> | null;
       if (!args.remove_project || swarm) return answer;
 
       const result: Record<string, unknown> = { sync_deleted: true, message: answer?.data?.message, project_id: sync.projectId ?? null, project_name: sync.projectName ?? null };

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ArcaneError } from '../client.js';
+import type { Answer, ProjectRow } from '../types.js';
 import { PROJECT_DELETE_HINT, body, compact, env, environmentArg, listArgs, listQuery, seg, showEnvArg, tool, verboseArg, type Tool } from './define.js';
 
 // A project is a compose stack managed by Arcane.
@@ -15,7 +16,7 @@ export const projectTools: Tool[] = [
     kind: 'read',
     input: { ...environmentArg, ...listArgs, status: z.string().optional().describe('Only projects with this status, for example "running" or "stopped".'), ...verboseArg },
     run: async (ctx, args) =>
-      compact(await ctx.client.request('GET', `${env(ctx, args)}/projects`, { query: { ...listQuery(args), status: args.status } }), args.verbose, (p) => ({
+      compact<ProjectRow>(await ctx.client.request('GET', `${env(ctx, args)}/projects`, { query: { ...listQuery(args), status: args.status } }), args.verbose, (p) => ({
         id: p.id, name: p.name, status: p.status, statusReason: p.statusReason, serviceCount: p.serviceCount, runningCount: p.runningCount,
         hasUpdate: p.updateInfo?.hasUpdate, gitSyncId: p.gitOpsManagedBy, gitSyncMode: p.gitOpsSyncMode, isArchived: p.isArchived || undefined,
       })),
@@ -28,8 +29,8 @@ export const projectTools: Tool[] = [
     input: { ...environmentArg, project_id: projectId, ...showEnvArg },
     run: async (ctx, args) => {
       // Arcane returns the project without its files; the content of the compose and .env files comes from a second endpoint.
-      const project = (await ctx.client.request('GET', path(ctx, args))) as any;
-      const files = (await ctx.client.request('GET', `${path(ctx, args)}/compose`)) as any;
+      const project = (await ctx.client.request('GET', path(ctx, args))) as Answer<object> | null;
+      const files = (await ctx.client.request('GET', `${path(ctx, args)}/compose`)) as Answer<object> | null;
       return { ...project, data: { ...(project?.data ?? {}), ...(files?.data ?? {}) } };
     },
   }),
@@ -73,8 +74,8 @@ export const projectTools: Tool[] = [
   tool({
     name: 'project_deploy',
     title: 'Deploy project',
-    description: 'Bring a project up, redeploy it (recreate its containers) or pull its images. Returns the tail of the progress output. Can take minutes.',
-    kind: 'write',
+    description: 'Bring a project up, redeploy it (recreate its containers) or pull its images. Returns the tail of the progress output, and an error when the deployment failed. Can take minutes.',
+    kind: 'destructive',
     input: {
       ...environmentArg,
       project_id: projectId,
@@ -88,13 +89,14 @@ export const projectTools: Tool[] = [
         query: { action: args.action },
         body: body({ pullPolicy: args.pull_policy, forceRecreate: args.force_recreate, removeOrphans: args.remove_orphans }),
         timeoutMs: 15 * 60_000,
+        stream: true,
       }),
   }),
   tool({
     name: 'project_action',
     title: 'Stop, restart or archive project',
     description: 'Take a project down (stop and remove its containers), restart it, archive it or unarchive it.',
-    kind: 'write',
+    kind: 'destructive',
     input: {
       ...environmentArg,
       project_id: projectId,

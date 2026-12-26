@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { EnvironmentRow } from '../types.js';
 import { compact, listArgs, listQuery, seg, tool, verboseArg, type Tool } from './define.js';
 
 export const environmentTools: Tool[] = [
@@ -9,7 +10,7 @@ export const environmentTools: Tool[] = [
     kind: 'read',
     input: { ...listArgs, ...verboseArg },
     run: async (ctx, args) =>
-      compact(await ctx.client.request('GET', '/agents', { query: listQuery(args) }), args.verbose, (e) => ({
+      compact<EnvironmentRow>(await ctx.client.request('GET', '/agents', { query: listQuery(args) }), args.verbose, (e) => ({
         id: e.id, name: e.name, status: e.status, enabled: e.enabled, connected: e.connected, apiUrl: e.apiUrl,
       })),
   }),

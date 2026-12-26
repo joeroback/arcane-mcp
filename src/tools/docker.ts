@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ContainerRow, ImageRow, NetworkRow, VolumeRow } from '../types.js';
 import { body, compact, env, environmentArg, listArgs, listQuery, seg, showEnvArg, tool, verboseArg, type Tool } from './define.js';
 
 // Containers, images, volumes and networks of one environment.
@@ -14,9 +15,9 @@ export const containerTools: Tool[] = [
     kind: 'read',
     input: { ...environmentArg, ...listArgs, status: z.string().optional().describe('Only containers in this state, for example "running" or "exited".'), ...verboseArg },
     run: async (ctx, args) =>
-      compact(await ctx.client.request('GET', `${env(ctx, args)}/containers`, { query: { ...listQuery(args), status: args.status } }), args.verbose, (c) => ({
+      compact<ContainerRow>(await ctx.client.request('GET', `${env(ctx, args)}/containers`, { query: { ...listQuery(args), status: args.status } }), args.verbose, (c) => ({
         id: c.id, name: c.names?.[0]?.replace(/^\//, ''), image: c.image, state: c.state, status: c.status,
-        ports: c.ports?.filter((p: any) => p.publicPort).map((p: any) => `${p.publicPort}->${p.privatePort}/${p.type}`),
+        ports: c.ports?.filter((p) => p.publicPort).map((p) => `${p.publicPort}->${p.privatePort}/${p.type}`),
         project: c.labels?.['com.docker.compose.project'], hasUpdate: c.updateInfo?.hasUpdate,
       })),
   }),
@@ -34,17 +35,13 @@ export const containerTools: Tool[] = [
     description: 'Get the last lines of the logs of a container. NAME=value pairs with a credential name and passwords inside URLs are masked unless show_env_values is true; anything else a workload prints is returned as it is.',
     kind: 'read',
     input: { ...environmentArg, container_id: containerId, tail: z.number().int().min(1).max(2000).default(200).describe('Number of lines from the end (default 200).'), ...showEnvArg },
-    run: async (ctx, args) => {
-      const logs = await ctx.client.request('GET', `${env(ctx, args)}/containers/${seg(args.container_id)}/logs/download`);
-      const text = typeof logs === 'string' ? logs : JSON.stringify(logs ?? '');
-      return text.split('\n').slice(-args.tail).join('\n');
-    },
+    run: (ctx, args) => ctx.client.tail(`${env(ctx, args)}/containers/${seg(args.container_id)}/logs/download`, args.tail),
   }),
   tool({
     name: 'container_action',
     title: 'Start, stop or restart container',
     description: 'Start, stop, restart, kill, pause or unpause a container.',
-    kind: 'write',
+    kind: 'destructive',
     input: { ...environmentArg, container_id: containerId, action: z.enum(['start', 'stop', 'restart', 'kill', 'pause', 'unpause']) },
     run: (ctx, args) => ctx.client.request('POST', `${env(ctx, args)}/containers/${seg(args.container_id)}`, { query: { action: args.action } }),
   }),
@@ -72,7 +69,7 @@ export const imageTools: Tool[] = [
     kind: 'read',
     input: { ...environmentArg, ...listArgs, ...verboseArg },
     run: async (ctx, args) =>
-      compact(await ctx.client.request('GET', `${env(ctx, args)}/images`, { query: listQuery(args) }), args.verbose, (i) => ({
+      compact<ImageRow>(await ctx.client.request('GET', `${env(ctx, args)}/images`, { query: listQuery(args) }), args.verbose, (i) => ({
         id: i.id, repo: i.repo, tag: i.tag, size: i.size, inUse: i.inUse, hasUpdate: i.updateInfo?.hasUpdate,
       })),
   }),
@@ -87,14 +84,14 @@ export const imageTools: Tool[] = [
   tool({
     name: 'image_pull',
     title: 'Pull image',
-    description: 'Pull an image from its registry. Returns the tail of the progress output. Can take minutes.',
+    description: 'Pull an image from its registry. Returns the tail of the progress output, and an error when the pull failed. Can take minutes.',
     kind: 'write',
     input: {
       ...environmentArg,
       image: z.string().describe('Image name without tag, for example "nginx" or "ghcr.io/owner/app".'),
       tag: z.string().default('latest').describe('Tag to pull (default "latest").'),
     },
-    run: (ctx, args) => ctx.client.request('POST', `${env(ctx, args)}/images/pull`, { body: { imageName: args.image, tag: args.tag }, timeoutMs: 15 * 60_000 }),
+    run: (ctx, args) => ctx.client.request('POST', `${env(ctx, args)}/images/pull`, { body: { imageName: args.image, tag: args.tag }, timeoutMs: 15 * 60_000, stream: true }),
   }),
   tool({
     name: 'image_delete',
@@ -122,7 +119,7 @@ export const volumeTools: Tool[] = [
     kind: 'read',
     input: { ...environmentArg, ...listArgs, ...verboseArg },
     run: async (ctx, args) =>
-      compact(await ctx.client.request('GET', `${env(ctx, args)}/volumes`, { query: listQuery(args) }), args.verbose, (v) => ({
+      compact<VolumeRow>(await ctx.client.request('GET', `${env(ctx, args)}/volumes`, { query: listQuery(args) }), args.verbose, (v) => ({
         name: v.name, driver: v.driver, inUse: v.inUse, size: v.size, createdAt: v.createdAt,
       })),
   }),
@@ -174,7 +171,7 @@ export const networkTools: Tool[] = [
     kind: 'read',
     input: { ...environmentArg, ...listArgs, ...verboseArg },
     run: async (ctx, args) =>
-      compact(await ctx.client.request('GET', `${env(ctx, args)}/networks`, { query: listQuery(args) }), args.verbose, (n) => ({
+      compact<NetworkRow>(await ctx.client.request('GET', `${env(ctx, args)}/networks`, { query: listQuery(args) }), args.verbose, (n) => ({
         id: n.id, name: n.name, driver: n.driver, scope: n.scope, inUse: n.inUse, isDefault: n.isDefault || undefined,
       })),
   }),

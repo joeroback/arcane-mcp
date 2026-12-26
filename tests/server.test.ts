@@ -1,10 +1,11 @@
-import { createServer as createHttpServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { Readable } from 'node:stream';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { isSecretName, maskComposeContent, maskEnvContent, maskText } from '../src/env.js';
+import { hasMaskedValue, isSecretName, maskComposeContent, maskEnvContent, maskResponse, maskText } from '../src/env.js';
 import { allTools, createServer } from '../src/server.js';
 
 // A stand-in for Arcane: records every request and answers from a table.
@@ -16,7 +17,8 @@ interface Seen {
   body: string;
 }
 const seen: Seen[] = [];
-const replies = new Map<string, { status?: number; type?: string; body: string }>();
+type Reply = { status?: number; type?: string; headers?: Record<string, string>; body: string };
+const replies = new Map<string, Reply | ((response: ServerResponse) => void)>();
 let http: Server;
 let baseUrl: string;
 
@@ -33,7 +35,8 @@ beforeAll(async () => {
     const body = await readBody(request);
     seen.push({ method: request.method ?? '', url: request.url ?? '', key: request.headers['x-api-key'] as string | undefined, contentType: request.headers['content-type'] ?? '', body });
     const reply = replies.get(`${request.method} ${(request.url ?? '').split('?')[0]}`) ?? { body: JSON.stringify({ success: true, data: {} }) };
-    response.writeHead(reply.status ?? 200, { 'content-type': reply.type ?? 'application/json' });
+    if (typeof reply === 'function') return reply(response);
+    response.writeHead(reply.status ?? 200, { ...reply.headers, 'content-type': reply.type ?? 'application/json' });
     response.end(reply.body);
   });
   await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
@@ -45,7 +48,7 @@ beforeEach(() => {
   replies.clear();
 });
 
-async function connect(options: { readOnly?: boolean } = {}): Promise<Client> {
+async function connect(options: { readOnly?: boolean; maxResponseBytes?: number } = {}): Promise<Client> {
   const server = createServer({ url: baseUrl, apiKey: 'test-key', ...options });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
@@ -122,10 +125,10 @@ describe('requests', () => {
   });
 
   it('returns the lines of a progress stream and the tail of container logs', async () => {
-    replies.set('POST /api/agents/0/projects/p1/deploy', { type: 'application/x-ndjson', body: '{"status":"pulling"}\n{"status":"done"}\n' });
+    replies.set('POST /api/agents/0/projects/p1/deploy', { type: 'application/x-json-stream', body: '{"status":"pulling"}\n{"done":true}\n' });
     replies.set('GET /api/agents/0/containers/c1/logs/download', { type: 'application/octet-stream', body: 'one\ntwo\nthree' });
     const client = await connect();
-    expect(JSON.parse((await call(client, 'project_deploy', { project_id: 'p1', action: 'redeploy' })).text)).toEqual([{ status: 'pulling' }, { status: 'done' }]);
+    expect(JSON.parse((await call(client, 'project_deploy', { project_id: 'p1', action: 'redeploy' })).text)).toEqual([{ status: 'pulling' }, { done: true }]);
     expect(seen[0]!.url).toBe('/api/agents/0/projects/p1/deploy?action=redeploy');
     expect((await call(client, 'container_logs', { container_id: 'c1', tail: 2 })).text).toBe('two\nthree');
   });
@@ -408,7 +411,238 @@ describe('feedback round 5: import entries, validation details', () => {
   });
 });
 
+describe('review: line endings', () => {
+  it('masks env and compose content with LF and CRLF, with and without a final newline', () => {
+    for (const eol of ['\n', '\r\n']) {
+      for (const end of ['', eol]) {
+        expect(maskEnvContent(`PASSWORD=example${eol}PORT=80${eol}${eol}TOKEN="a b"${end}`)).toBe(`PASSWORD=********${eol}PORT=80${eol}${eol}TOKEN=********${end}`);
+        expect(maskComposeContent(`environment:${eol}  PASSWORD: example${eol}  - "API_KEY=abc"${eol}  - TZ=UTC${end}`)).toBe(
+          `environment:${eol}  PASSWORD: ********${eol}  - "API_KEY=********"${eol}  - TZ=UTC${end}`,
+        );
+      }
+    }
+  });
+
+  it('masks a container variable whose value has several lines', () => {
+    expect(maskResponse({ env: ['PRIVATE_KEY=one\ntwo\r\nthree'] })).toEqual({ env: ['PRIVATE_KEY=********'] });
+  });
+});
+
+describe('review: credentials in ordinary fields and in errors', () => {
+  it('masks URL passwords in every string and named credentials in messages', async () => {
+    replies.set('GET /api/gitops/repositories', {
+      body: JSON.stringify({ data: [{ id: 'r1', url: 'https://user:password@example.com/repo.git', mirrors: ['https://a:b@c.d/e'], nested: { remote: 'ssh://git:pw@host/x' }, lastSyncError: 'run with TOKEN=example failed' }] }),
+    });
+    const client = await connect();
+    expect(JSON.parse((await call(client, 'git_repository_list', { verbose: true })).text).data[0]).toEqual({
+      id: 'r1',
+      url: 'https://user:********@example.com/repo.git',
+      mirrors: ['https://a:********@c.d/e'],
+      nested: { remote: 'ssh://git:********@host/x' },
+      lastSyncError: 'run with TOKEN=******** failed',
+    });
+    expect((await call(client, 'git_repository_list')).text).toContain('https://user:********@example.com');
+  });
+
+  it('masks credentials in the errors of Arcane, in each form an error can have', async () => {
+    const client = await connect();
+    const cases: [string, string][] = [
+      ['application/problem+json', JSON.stringify({ detail: 'bad TOKEN=example', errors: [{ location: 'body', message: 'https://u:example@h/' }] })],
+      ['application/json', JSON.stringify({ unknown: { env: ['API_KEY=example'] } })],
+      ['text/plain', 'PASSWORD="example"'],
+      // The credential stands where the message is shortened.
+      ['text/plain', `${'x'.repeat(990)} {"token":"example-example"}`],
+    ];
+    for (const [type, body] of cases) {
+      replies.set('GET /api/gitops/repositories/r1', { status: 500, type, body });
+      const result = await call(client, 'git_repository_get', { repository_id: 'r1' });
+      expect(result.isError).toBe(true);
+      expect(result.text).not.toContain('exam');
+    }
+  });
+});
+
+describe('review: masked values are never written back', () => {
+  it('recognizes the output of every masking function', async () => {
+    const masked: unknown[] = [
+      maskEnvContent('PASSWORD=x'),
+      maskEnvContent('TOKEN="${TOKEN:-x}"'),
+      maskEnvContent('TOKEN=${TOKEN:+x}'),
+      maskEnvContent('TOKEN=${TOKEN-x}'),
+      maskEnvContent('TOKEN=${TOKEN+x}'),
+      maskEnvContent('URL=postgres://u:x@db/app'),
+      maskComposeContent('  password: x'),
+      maskComposeContent('  - "TOKEN=x"'),
+      maskText('{"token":"x"}'),
+      maskText('{"token" : "x"}'),
+      maskText('run --token x'),
+      maskText('run --token=x'),
+      maskText('Authorization: Bearer x'),
+      maskText('Authorization: x'),
+      maskResponse({ cmd: ['run', '--token', 'x'] }),
+      maskResponse({ env: { TOKEN: 'x' }, labels: { 'a.password': 'x' } }),
+      maskResponse('https://u:x@h/'),
+    ];
+    const client = await connect();
+    for (const value of masked) {
+      expect(hasMaskedValue(value), JSON.stringify(value)).toBe(true);
+      const result = typeof value === 'string' ? await call(client, 'git_sync_update', { sync_id: 's1', env_content: value }) : await call(client, 'git_sync_update', { sync_id: 's1', extra: { value } });
+      expect(result.isError, JSON.stringify(value)).toBe(true);
+      expect(result.text).toContain('masked value');
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it('does not take other asterisks for a masked value', () => {
+    for (const text of ['# *** note ***', '#*********************', '* * * * * *', 'a/**/b']) expect(hasMaskedValue(text), text).toBe(false);
+  });
+});
+
+describe('review: container logs', () => {
+  const LOGS = 'GET /api/agents/0/containers/c1/logs/download';
+  const tail = async (body: string, lines: number, type = 'application/octet-stream'): Promise<string> => {
+    replies.set(LOGS, { type, body });
+    return (await call(await connect(), 'container_logs', { container_id: 'c1', tail: lines })).text;
+  };
+
+  it('counts lines without the final line terminator and keeps blank lines', async () => {
+    expect(await tail('one\ntwo\n', 1)).toBe('two');
+    expect(await tail('one\r\ntwo\r\n', 1)).toBe('two');
+    expect(await tail('one\ntwo', 1)).toBe('two');
+    expect(await tail('one\n\n', 2)).toBe('one\n');
+    expect(await tail('one\n\ntwo\n', 2)).toBe('\ntwo');
+    expect(await tail('', 5)).toBe('');
+  });
+
+  it('returns JSON log lines as they were written, whatever the content type', async () => {
+    const lines = ['{"level": "info",  "n": 1}', '{"level": "warn",  "n": 2}'];
+    for (const type of ['application/octet-stream', 'application/x-ndjson', 'application/json']) {
+      expect(await tail(`${lines.join('\n')}\n`, 1, type)).toBe(lines[1]);
+      expect(await tail(`${lines.join('\n')}\n`, 9, type)).toBe(lines.join('\n'));
+    }
+  });
+
+  it('keeps the end of the log when it is too long, and says so', async () => {
+    const text = await tail(`${Array.from({ length: 2000 }, (_, index) => `${index} ${'x'.repeat(200)}`).join('\n')}\n`, 2000);
+    expect(text.length).toBeLessThan(101_000);
+    expect(text).toMatch(/^… \(cut: \d+ earlier lines left out/);
+    expect(text.split('\n').at(-1)).toMatch(/^1999 x/);
+    const [notice, ...shown] = text.split('\n');
+    expect(Number(/\d+/.exec(notice!)![0]) + shown.length).toBe(2000);
+  });
+
+  it('masks a credential at the point where a very long line is cut', async () => {
+    const fill = 'x'.repeat(99_970);
+    for (const secret of [' {"token":"example example example example', ' PASSWORD="example example example example', ' postgres://user:exampleexampleexampleexample']) {
+      const text = await tail(`${fill}${secret}${'y'.repeat(500)}`, 1);
+      expect(text).toContain('line cut');
+      expect(text).not.toContain('exam');
+    }
+  });
+});
+
+describe('review: progress streams', () => {
+  const DEPLOY = 'POST /api/agents/0/projects/p1/deploy';
+  const events = (count: number): string => Array.from({ length: count }, (_, id) => `${JSON.stringify({ id, status: 'y'.repeat(100) })}\n`).join('');
+
+  it('keeps the last events of a long stream as valid JSON', async () => {
+    replies.set(DEPLOY, { type: 'application/x-json-stream', body: `${events(5000)}{"done":true}\n` });
+    const result = await call(await connect(), 'project_deploy', { project_id: 'p1' });
+    expect(result.isError).toBe(false);
+    expect(result.text.length).toBeLessThan(101_000);
+    const shown = JSON.parse(result.text);
+    expect(shown.at(-1)).toEqual({ done: true });
+    expect(shown.at(-2).id).toBe(4999);
+    expect(shown[0]).toEqual({ truncated: true, omitted_events: 5001 - (shown.length - 1) });
+  });
+
+  it('reports a failure at the end of a stream as an error, masked, with the events before it', async () => {
+    const body = `${events(5000)}{"error":"pull failed: TOKEN=example"}\n`;
+    replies.set(DEPLOY, { type: 'application/x-json-stream', body });
+    replies.set('POST /api/agents/0/images/pull', { type: 'application/x-json-stream', body });
+    const client = await connect();
+    for (const [name, args] of [
+      ['project_deploy', { project_id: 'p1' }],
+      ['image_pull', { image: 'nginx' }],
+      ['arcane_api_request', { method: 'POST', path: '/agents/0/images/pull' }],
+    ] as const) {
+      const result = await call(client, name, args);
+      expect(result.isError, name).toBe(true);
+      const [message, list] = result.text.split('\n');
+      expect(message).toBe('Arcane reported a failure: pull failed: TOKEN=********');
+      expect(JSON.parse(list!).at(-1)).toEqual({ error: 'pull failed: TOKEN=********' });
+    }
+  });
+
+  it('does not call a stream that ends without a result a success', async () => {
+    replies.set(DEPLOY, { type: 'application/x-json-stream', body: '{"status":"pulling"}\n' });
+    const result = await call(await connect(), 'project_deploy', { project_id: 'p1' });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('ended before Arcane reported a result');
+  });
+});
+
+describe('review: limits, redirects and cancellation', () => {
+  it('refuses an ordinary answer above the byte limit', async () => {
+    replies.set('GET /api/app/version', { body: JSON.stringify({ version: 'x'.repeat(2000) }) });
+    const refused = await call(await connect({ maxResponseBytes: 1000 }), 'arcane_version');
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain('more than 1000 bytes');
+    expect((await call(await connect({ maxResponseBytes: 3000 }), 'arcane_version')).isError).toBe(false);
+  });
+
+  it('does not follow a redirect with the API key', async () => {
+    replies.set('GET /api/app/version', { status: 302, headers: { location: `${baseUrl}/elsewhere?token=example` }, body: '' });
+    const result = await call(await connect(), 'arcane_version');
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain(`redirect to ${baseUrl}/elsewhere.`);
+    expect(seen.map((request) => request.url)).toEqual(['/api/app/version']);
+  });
+
+  it('ends the request to Arcane when the client cancels the call', async () => {
+    const closed = new Promise<void>((resolve) => {
+      replies.set('POST /api/agents/0/projects/p1/deploy', (response) => {
+        response.on('close', resolve);
+        response.writeHead(200, { 'content-type': 'application/x-json-stream' });
+        response.write('{"status":"pulling"}\n');
+      });
+    });
+    const client = await connect();
+    const abort = new AbortController();
+    const pending = client.callTool({ name: 'project_deploy', arguments: { project_id: 'p1' } }, undefined, { signal: abort.signal });
+    setTimeout(() => abort.abort(), 50);
+    await expect(pending).rejects.toThrow();
+    await closed;
+  });
+
+  it('marks the tools that can remove or interrupt something as destructive', async () => {
+    const { tools } = await (await connect()).listTools();
+    for (const name of ['project_action', 'project_deploy', 'container_action']) expect(tools.find((tool) => tool.name === name)?.annotations?.destructiveHint, name).toBe(true);
+  });
+});
+
 describe('the built server over stdio', () => {
+  it('reads the end of a very large log and of a very long line in a small heap', async () => {
+    const MIB = 1024 * 1024;
+    const send = (chunk: string, end: string) => (response: ServerResponse) => {
+      response.writeHead(200, { 'content-type': 'application/octet-stream' });
+      Readable.from(
+        (function* () {
+          for (let sent = 0; sent < 300; sent += 1) yield Buffer.from(chunk);
+          yield Buffer.from(end);
+        })(),
+      ).pipe(response);
+    };
+    const transport = new StdioClientTransport({ command: process.execPath, args: ['--max-old-space-size=48', 'dist/index.js'], env: { ARCANE_URL: baseUrl, ARCANE_API_KEY: 'k', PATH: process.env.PATH ?? '' } });
+    const client = new Client({ name: 'test', version: '0' });
+    await client.connect(transport);
+    replies.set('GET /api/agents/0/containers/c1/logs/download', send(`${'x'.repeat(127)}\n`.repeat(MIB / 128), 'last\n'));
+    expect((await call(client, 'container_logs', { container_id: 'c1', tail: 2 })).text).toBe(`${'x'.repeat(127)}\nlast`);
+    replies.set('GET /api/agents/0/containers/c1/logs/download', send('x'.repeat(MIB), '\nlast\n'));
+    expect((await call(client, 'container_logs', { container_id: 'c1', tail: 1 })).text).toBe('last');
+    await client.close();
+  }, 60_000);
+
   it('starts with the API key from the environment, as an MCP client config provides it', async () => {
     const transport = new StdioClientTransport({ command: process.execPath, args: ['dist/index.js'], env: { ARCANE_URL: baseUrl, ARCANE_API_KEY: 'from-env', PATH: process.env.PATH ?? '' } });
     const client = new Client({ name: 'test', version: '0' });

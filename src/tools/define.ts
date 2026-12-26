@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ArcaneClient, Query } from '../client.js';
+import type { Answer } from '../types.js';
 
 export interface Context {
   client: ArcaneClient;
@@ -7,6 +8,10 @@ export interface Context {
   defaultEnvironment: string;
 }
 
+/**
+ * read: changes nothing. write: only adds, or changes what the caller names.
+ * destructive: can remove or interrupt something, with any of its arguments.
+ */
 export type Kind = 'read' | 'write' | 'destructive';
 
 export interface Tool {
@@ -15,6 +20,7 @@ export interface Tool {
   description: string;
   kind: Kind;
   input: z.ZodRawShape;
+  // The arguments were checked against the input schema; tool() ties the two types together.
   run(ctx: Context, args: any): Promise<unknown>;
 }
 
@@ -79,14 +85,12 @@ export const verboseArg = {
   verbose: z.boolean().default(false).describe('Return Arcane\'s full rows instead of the short summary.'),
 };
 
-type Row = Record<string, any>;
-
 /** Replaces the rows of a list answer by short ones, unless the caller asked for everything. */
-export function compact(response: unknown, verbose: boolean, pick: (row: Row) => Row): unknown {
+export function compact<T extends object>(response: unknown, verbose: boolean, pick: (row: Partial<T>) => Record<string, unknown>): unknown {
   if (verbose || !response || typeof response !== 'object') return response;
-  const answer = response as Row;
+  const answer = response as Answer<unknown>;
   if (!Array.isArray(answer.data)) return response;
-  const rows = answer.data.map((row: Row) => Object.fromEntries(Object.entries(pick(row ?? {})).filter(([, value]) => value !== undefined && value !== null && value !== '')));
+  const rows = answer.data.map((row: Partial<T> | null) => Object.fromEntries(Object.entries(pick(row ?? {})).filter(([, value]) => value !== undefined && value !== null && value !== '')));
   return { ...answer, data: rows };
 }
 
