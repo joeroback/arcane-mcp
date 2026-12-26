@@ -1,6 +1,6 @@
 {
   "name": "@joeroback/arcane-mcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MCP server for the Arcane Docker manager: git repositories, git syncs, projects, containers, images, volumes and networks.",
   "license": "Apache-2.0",
   "author": "Joe Roback",
@@ -8,7 +8,13 @@
     "type": "git",
     "url": "git+https://github.com/joeroback/arcane-mcp.git"
   },
-  "keywords": ["mcp", "arcane", "docker", "gitops", "model-context-protocol"],
+  "keywords": [
+    "mcp",
+    "arcane",
+    "docker",
+    "gitops",
+    "model-context-protocol"
+  ],
   "type": "module",
   "bin": {
     "arcane-mcp": "dist/index.js"
@@ -16,7 +22,13 @@
   "publishConfig": {
     "access": "public"
   },
-  "files": ["dist", "spec/operations.json", "LICENSE", "NOTICE", "LICENSES"],
+  "files": [
+    "dist",
+    "spec/operations.json",
+    "LICENSE",
+    "NOTICE",
+    "LICENSES"
+  ],
   "engines": {
     "node": ">=20.3"
   },
