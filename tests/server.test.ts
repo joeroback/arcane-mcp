@@ -234,13 +234,13 @@ describe('feedback: env masking, default branch, compact lists, backup tools', (
     await call(client, 'git_sync_backup_history', { sync_id: 's1', limit: 5 });
     await call(client, 'git_sync_backup_history', { sync_id: 's1', commit: 'abc123' });
     await call(client, 'git_sync_backup_resolve', { sync_id: 's1', strategy: 'use_arcane' });
-    await call(client, 'git_sync_import', { syncs: [{ syncName: 'web', gitRepo: 'https://example.com/r.git', branch: 'main', dockerComposePath: 'compose.yaml' }] });
+    await call(client, 'git_sync_import', { syncs: [{ syncName: 'web', gitRepo: 'infra', branch: 'main', dockerComposePath: 'compose.yaml' }] });
     expect(seen.map((request) => `${request.method} ${request.url} ${request.body}`)).toEqual([
       'GET /api/agents/0/gitops/syncs/s1/backup/preview ',
       'GET /api/agents/0/gitops/syncs/s1/backup/history?limit=5 ',
       'GET /api/agents/0/gitops/syncs/s1/backup/history/abc123 ',
       'POST /api/agents/0/gitops/syncs/s1/backup/resolve {"strategy":"use_arcane"}',
-      'POST /api/agents/0/gitops/syncs/import [{"syncName":"web","gitRepo":"https://example.com/r.git","branch":"main","dockerComposePath":"compose.yaml"}]',
+      'POST /api/agents/0/gitops/syncs/import [{"syncName":"web","gitRepo":"infra","branch":"main","dockerComposePath":"compose.yaml","autoSync":false,"syncInterval":60}]',
     ]);
   });
 });
@@ -381,6 +381,30 @@ describe('feedback round 4: sync delete with its project, required-variable mess
     expect(maskComposeContent(compose)).toBe(
       ['      - SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN:?set SLACK_BOT_TOKEN}', '      - API_KEY=${API_KEY?missing}', '      DB_PASSWORD: ${DB_PASSWORD:?required}', '      - DB_PASSWORD=${DB_PASSWORD:-********}', '      - DB_PASSWORD=${DB_PASSWORD-********}'].join('\n'),
     );
+  });
+});
+
+describe('feedback round 5: import entries, validation details', () => {
+  it('refuses an import entry with an unknown or missing field before anything is sent', async () => {
+    const client = await connect();
+    const entry = { syncName: 'web', gitRepo: 'infra', branch: 'main', dockerComposePath: 'compose.yaml' };
+    expect((await call(client, 'git_sync_import', { syncs: [{ ...entry, somethingElse: 1 }] })).isError).toBe(true);
+    expect((await call(client, 'git_sync_import', { syncs: [{ syncName: 'web', branch: 'main', dockerComposePath: 'compose.yaml' }] })).isError).toBe(true);
+    expect(seen).toEqual([]);
+    await call(client, 'git_sync_import', { syncs: [{ ...entry, autoSync: true, syncInterval: 15, redeployPolicy: 'never' }] });
+    expect(JSON.parse(seen[0]!.body)).toEqual([{ ...entry, autoSync: true, syncInterval: 15, redeployPolicy: 'never' }]);
+  });
+
+  it('passes on which fields Arcane rejected', async () => {
+    replies.set('POST /api/agents/0/gitops/syncs/import', {
+      status: 422,
+      type: 'application/problem+json',
+      body: JSON.stringify({ title: 'Unprocessable Entity', status: 422, detail: 'validation failed', errors: [{ location: 'body[0].syncInterval', message: 'expected required property syncInterval to be present' }] }),
+    });
+    const client = await connect();
+    const result = await call(client, 'git_sync_import', { syncs: [{ syncName: 'web', gitRepo: 'infra', branch: 'main', dockerComposePath: 'compose.yaml' }] });
+    expect(result.isError).toBe(true);
+    expect(result.text).toBe('Arcane answered 422 Unprocessable Entity: validation failed; body[0].syncInterval: expected required property syncInterval to be present');
   });
 });
 

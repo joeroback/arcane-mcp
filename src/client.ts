@@ -101,8 +101,15 @@ function errorText(body: unknown): string {
   if (body && typeof body === 'object') {
     const fields = body as Record<string, unknown>;
     const nested = fields.data && typeof fields.data === 'object' ? (fields.data as Record<string, unknown>) : {};
+    // Arcane lists what failed validation under "errors": where and why.
+    const details = Array.isArray(fields.errors)
+      ? fields.errors
+          .map((entry) => (entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {}))
+          .map((entry) => [entry.location, entry.message].filter((part) => typeof part === 'string' && part !== '').join(': '))
+          .filter((line) => line !== '')
+      : [];
     for (const candidate of [fields.detail, fields.error, fields.message, nested.error, nested.message, fields.title]) {
-      if (typeof candidate === 'string' && candidate !== '') return candidate.slice(0, 1000);
+      if (typeof candidate === 'string' && candidate !== '') return [candidate, ...details].join('; ').slice(0, 1500);
     }
     return JSON.stringify(body).slice(0, 1000);
   }

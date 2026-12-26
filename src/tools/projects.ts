@@ -113,7 +113,7 @@ export const projectTools: Tool[] = [
       try {
         return await ctx.client.request('DELETE', path(ctx, args), { body: { removeFiles: args.remove_files, removeVolumes: args.remove_volumes }, timeoutMs: 10 * 60_000 });
       } catch (error) {
-        if (error instanceof ArcaneError && error.status >= 500) throw new ArcaneError(error.status, `${error.message}\n${PROJECT_DELETE_HINT}`);
+        if (error instanceof ArcaneError && error.status >= 500) throw new ArcaneError(error.status, `${error.message}\n${PROJECT_DELETE_HINT} Then delete the project again.`);
         throw error;
       }
     },

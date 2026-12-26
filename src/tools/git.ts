@@ -338,7 +338,7 @@ export const gitTools: Tool[] = [
           ...result,
           project_deleted: false,
           project_error: error instanceof ArcaneError ? error.message : String(error),
-          next: `The sync is deleted and the project is still there. ${PROJECT_DELETE_HINT} Then call project_delete with project_id ${sync.projectId}.`,
+          next: `The sync is deleted and the project is still there. ${PROJECT_DELETE_HINT} Then delete it with project_delete, project_id ${sync.projectId}.`,
         };
       }
     },
@@ -413,9 +413,31 @@ export const gitTools: Tool[] = [
     input: {
       ...environmentArg,
       syncs: z
-        .array(z.record(z.string(), z.unknown()))
+        .array(
+          z.strictObject({
+            syncName: z.string().describe('Name of the sync.'),
+            gitRepo: z.string().describe('Name of a git repository that exists in Arcane (git_repository_list), not its URL.'),
+            branch: z.string().describe('Branch to sync.'),
+            dockerComposePath: z.string().describe('Path of the compose file inside the repository.'),
+            projectName: z.string().optional().describe('Name of the project the sync deploys; the sync name when omitted.'),
+            autoSync: z.boolean().default(false).describe('Run the sync on a schedule. Default false.'),
+            syncInterval: z.number().int().min(1).default(60).describe('Minutes between scheduled runs. Default 60.'),
+            syncDirectory: z.boolean().optional().describe('Sync the whole directory of the compose file.'),
+            redeployPolicy: z.enum(['running', 'always', 'never']).optional().describe('When a run redeploys the project; "running" when omitted.'),
+            pullImageAfterSync: z.boolean().optional().describe('Pull images after a run that changed files.'),
+            preDeployScriptPath: z.string().optional(),
+            preDeployRunnerImage: z.string().optional(),
+            preDeployNetworkMode: z.string().optional(),
+            preDeployExtraMounts: z.string().optional(),
+            preDeployEnv: z.string().optional(),
+            preDeployTimeoutSec: z.number().int().min(1).optional(),
+            maxSyncFiles: z.number().int().min(0).optional(),
+            maxSyncTotalSize: z.number().int().min(0).optional(),
+            maxSyncBinarySize: z.number().int().min(0).optional(),
+          }),
+        )
         .min(1)
-        .describe('One object per sync with Arcane\'s field names: syncName, gitRepo (the name of the repository in Arcane), branch, dockerComposePath, and optionally projectName, autoSync, syncInterval, syncDirectory, redeployPolicy, pullImageAfterSync.'),
+        .describe('One entry per sync, with Arcane\'s field names.'),
     },
     run: (ctx, args) => ctx.client.request('POST', `${env(ctx, args)}/gitops/syncs/import`, { body: args.syncs, timeoutMs: 15 * 60_000 }),
   }),
