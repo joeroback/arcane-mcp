@@ -8,7 +8,7 @@ export ARCANE_PROJECTS_DIRECTORY=/tmp/arcane-mcp-live/projects
 export ARCANE_ENCRYPTION_KEY=$(openssl rand -hex 16)
 export ARCANE_API_KEY=arc_$(openssl rand -hex 32)
 export GITEA_USER=ci GITEA_PASSWORD=$(openssl rand -hex 12)
-mkdir -p "$ARCANE_PROJECTS_DIRECTORY"
+mkdir -p "$ARCANE_PROJECTS_DIRECTORY" && chmod 777 "$ARCANE_PROJECTS_DIRECTORY"
 
 docker compose -f tests/live/compose.yaml up -d --wait
 docker compose -f tests/live/compose.yaml exec -T -u git gitea \
