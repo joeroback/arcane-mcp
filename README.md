@@ -191,6 +191,7 @@ Every push to `trunk` and every pull request runs two jobs (`.github/workflows/c
 
 Pushing a tag `vX.Y.Z` runs both jobs again and then publishes that version to npm
 (`.github/workflows/release.yml`), through npm trusted publishing: no token is stored.
+After the publish it creates a GitHub release for the tag with generated notes.
 
 1. Update the version in the install examples above.
 2. `npm version patch` (or `minor`, `major`): bumps `package.json`, commits and tags `vX.Y.Z`.
