@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { listArgs, listQuery, seg, tool, type Tool } from './define.js';
+import { compact, listArgs, listQuery, seg, tool, verboseArg, type Tool } from './define.js';
 
 export const environmentTools: Tool[] = [
   tool({
@@ -7,8 +7,11 @@ export const environmentTools: Tool[] = [
     title: 'List environments',
     description: 'List the Arcane environments (Docker hosts). The local one has id "0". Other tools take an environment_id from this list.',
     kind: 'read',
-    input: { ...listArgs },
-    run: (ctx, args) => ctx.client.request('GET', '/agents', { query: listQuery(args) }),
+    input: { ...listArgs, ...verboseArg },
+    run: async (ctx, args) =>
+      compact(await ctx.client.request('GET', '/agents', { query: listQuery(args) }), args.verbose, (e) => ({
+        id: e.id, name: e.name, status: e.status, enabled: e.enabled, connected: e.connected, apiUrl: e.apiUrl,
+      })),
   }),
   tool({
     name: 'environment_get',

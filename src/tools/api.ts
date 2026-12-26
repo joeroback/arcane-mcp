@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { tool, type Tool } from './define.js';
+import { showEnvArg, tool, type Tool } from './define.js';
 
 // Everything the dedicated tools do not cover: look an endpoint up in the index of
 // Arcane's OpenAPI document, then call it.
@@ -53,6 +53,7 @@ export const apiTools: Tool[] = [
       path: z.string().regex(/^\//, 'The path must start with "/".').describe('Path below /api, for example "/agents/0/registries".'),
       query: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe('Query parameters.'),
       body: z.unknown().optional().describe('JSON request body.'),
+      ...showEnvArg,
     },
     run: (ctx, args) => ctx.client.request(args.method, args.path, { query: args.query, body: args.body }),
   }),

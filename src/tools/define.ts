@@ -66,6 +66,30 @@ export function body(fields: Record<string, unknown>, extra?: Record<string, unk
   return out;
 }
 
+/** Argument of the tools that can return env file content. */
+export const showEnvArg = {
+  show_env_values: z
+    .boolean()
+    .default(false)
+    .describe('Return env file content with every value. By default the values of variables named like a credential (KEY, TOKEN, SECRET, PASSWORD, COOKIE) are masked.'),
+};
+
+/** Argument of the list tools: the short row by default, Arcane's whole answer on request. */
+export const verboseArg = {
+  verbose: z.boolean().default(false).describe('Return Arcane\'s full rows instead of the short summary.'),
+};
+
+type Row = Record<string, any>;
+
+/** Replaces the rows of a list answer by short ones, unless the caller asked for everything. */
+export function compact(response: unknown, verbose: boolean, pick: (row: Row) => Row): unknown {
+  if (verbose || !response || typeof response !== 'object') return response;
+  const answer = response as Row;
+  if (!Array.isArray(answer.data)) return response;
+  const rows = answer.data.map((row: Row) => Object.fromEntries(Object.entries(pick(row ?? {})).filter(([, value]) => value !== undefined && value !== null && value !== '')));
+  return { ...answer, data: rows };
+}
+
 export const extraArg = {
   extra: z
     .record(z.string(), z.unknown())

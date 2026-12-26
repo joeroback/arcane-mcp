@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { body, env, environmentArg, listArgs, listQuery, seg, tool, type Tool } from './define.js';
+import { body, compact, env, environmentArg, listArgs, listQuery, seg, tool, verboseArg, type Tool } from './define.js';
 
 // Containers, images, volumes and networks of one environment.
 
@@ -12,8 +12,13 @@ export const containerTools: Tool[] = [
     title: 'List containers',
     description: 'List the containers of an environment with image, state and ports.',
     kind: 'read',
-    input: { ...environmentArg, ...listArgs, status: z.string().optional().describe('Only containers in this state, for example "running" or "exited".') },
-    run: (ctx, args) => ctx.client.request('GET', `${env(ctx, args)}/containers`, { query: { ...listQuery(args), status: args.status } }),
+    input: { ...environmentArg, ...listArgs, status: z.string().optional().describe('Only containers in this state, for example "running" or "exited".'), ...verboseArg },
+    run: async (ctx, args) =>
+      compact(await ctx.client.request('GET', `${env(ctx, args)}/containers`, { query: { ...listQuery(args), status: args.status } }), args.verbose, (c) => ({
+        id: c.id, name: c.names?.[0]?.replace(/^\//, ''), image: c.image, state: c.state, status: c.status,
+        ports: c.ports?.filter((p: any) => p.publicPort).map((p: any) => `${p.publicPort}->${p.privatePort}/${p.type}`),
+        project: c.labels?.['com.docker.compose.project'], hasUpdate: c.updateInfo?.hasUpdate,
+      })),
   }),
   tool({
     name: 'container_get',
@@ -65,8 +70,11 @@ export const imageTools: Tool[] = [
     title: 'List images',
     description: 'List the images of an environment.',
     kind: 'read',
-    input: { ...environmentArg, ...listArgs },
-    run: (ctx, args) => ctx.client.request('GET', `${env(ctx, args)}/images`, { query: listQuery(args) }),
+    input: { ...environmentArg, ...listArgs, ...verboseArg },
+    run: async (ctx, args) =>
+      compact(await ctx.client.request('GET', `${env(ctx, args)}/images`, { query: listQuery(args) }), args.verbose, (i) => ({
+        id: i.id, repo: i.repo, tag: i.tag, size: i.size, inUse: i.inUse, hasUpdate: i.updateInfo?.hasUpdate,
+      })),
   }),
   tool({
     name: 'image_get',
@@ -112,8 +120,11 @@ export const volumeTools: Tool[] = [
     title: 'List volumes',
     description: 'List the volumes of an environment.',
     kind: 'read',
-    input: { ...environmentArg, ...listArgs },
-    run: (ctx, args) => ctx.client.request('GET', `${env(ctx, args)}/volumes`, { query: listQuery(args) }),
+    input: { ...environmentArg, ...listArgs, ...verboseArg },
+    run: async (ctx, args) =>
+      compact(await ctx.client.request('GET', `${env(ctx, args)}/volumes`, { query: listQuery(args) }), args.verbose, (v) => ({
+        name: v.name, driver: v.driver, inUse: v.inUse, size: v.size, createdAt: v.createdAt,
+      })),
   }),
   tool({
     name: 'volume_get',
@@ -161,8 +172,11 @@ export const networkTools: Tool[] = [
     title: 'List networks',
     description: 'List the networks of an environment.',
     kind: 'read',
-    input: { ...environmentArg, ...listArgs },
-    run: (ctx, args) => ctx.client.request('GET', `${env(ctx, args)}/networks`, { query: listQuery(args) }),
+    input: { ...environmentArg, ...listArgs, ...verboseArg },
+    run: async (ctx, args) =>
+      compact(await ctx.client.request('GET', `${env(ctx, args)}/networks`, { query: listQuery(args) }), args.verbose, (n) => ({
+        id: n.id, name: n.name, driver: n.driver, scope: n.scope, inUse: n.inUse, isDefault: n.isDefault || undefined,
+      })),
   }),
   tool({
     name: 'network_get',

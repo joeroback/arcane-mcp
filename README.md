@@ -40,7 +40,7 @@ Add this to `claude_desktop_config.json` (Settings > Developer > Edit Config):
 ```
 
 Until the package is published to npm, replace `@joeroback/arcane-mcp` with
-`github:joeroback/arcane-mcp`, or run it from a checkout:
+`github:joeroback/arcane-mcp#v0.2.0` (a release tag; `#trunk` is the latest commit), or run it from a checkout:
 `npm install`, then use `"command": "node", "args": ["/path/to/arcane-mcp/dist/index.js"]`.
 
 ## Configuration
@@ -58,7 +58,7 @@ Until the package is published to npm, replace `@joeroback/arcane-mcp` with
 |---|---|
 | Git repositories | `git_repository_list`, `_get`, `_create`, `_update`, `_delete`, `_test`, `_branches`, `_files` |
 | Git credentials | `git_credential_list`, `_create`, `_update`, `_delete`, `_public_key` |
-| Git syncs | `git_sync_list`, `_get`, `_create`, `_update`, `_delete`, `_run`, `_status`, `_files` |
+| Git syncs | `git_sync_list`, `_get`, `_create`, `_update`, `_delete`, `_run`, `_status`, `_files`, `_import`, `_backup_preview`, `_backup_history`, `_backup_resolve` |
 | Environments | `environment_list`, `environment_get`, `arcane_version` |
 | Projects (compose stacks) | `project_list`, `_get`, `_create`, `_update`, `_deploy`, `_action`, `_delete` |
 | Containers | `container_list`, `_get`, `_logs`, `_action`, `_delete` |
@@ -70,6 +70,14 @@ Until the package is published to npm, replace `@joeroback/arcane-mcp` with
 Each tool is a thin call to one Arcane endpoint and returns Arcane's JSON answer. Tools that
 only read are marked read-only and tools that delete are marked destructive, so the client
 can ask before running them. The server itself adds no confirmation step.
+
+List tools return a short row per item by default; pass `verbose: true` for Arcane's full rows.
+
+Env file content (`envContent` and `preDeployEnv` of git syncs, the `.env` of projects) is
+returned with the values of variables named like a credential (`KEY`, `TOKEN`, `SECRET`,
+`PASS`, `COOKIE`, `CREDENTIAL`) shown as `********`. `git_sync_get`, `project_get` and
+`arcane_api_request` take `show_env_values: true` to return the real content, and a masked
+value is refused when it is sent back in an update.
 
 Tokens and SSH keys for git repositories and credentials are passed as tool arguments and
 sent to Arcane; Arcane does not return them afterwards.
@@ -90,3 +98,6 @@ npm test        # builds, then runs the tests against a stand-in Arcane
 `spec/arcane-openapi-v3.5.0.json` is Arcane's OpenAPI document (BSD-3-Clause, see `NOTICE`).
 `npm run build` generates `spec/operations.json` from it, the index `arcane_api_search` uses.
 To add a tool, add an entry to the matching file in `src/tools/`.
+
+Releases are git tags: bump the version with `npm version minor` (or `patch`), which commits
+and tags `vX.Y.Z`, then `git push --follow-tags`.

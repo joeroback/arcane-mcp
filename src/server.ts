@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ArcaneClient } from './client.js';
+import { hasMaskedValue, maskEnvFields } from './env.js';
 import { apiTools } from './tools/api.js';
 import type { Context, Tool } from './tools/define.js';
 import { containerTools, imageTools, networkTools, volumeTools } from './tools/docker.js';
@@ -7,7 +9,8 @@ import { environmentTools } from './tools/environments.js';
 import { gitTools } from './tools/git.js';
 import { projectTools } from './tools/projects.js';
 
-export const VERSION = '0.1.0';
+/** The version of the package, read from package.json so that it is stated in one place. */
+export const VERSION: string = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
 export const allTools: Tool[] = [...gitTools, ...environmentTools, ...projectTools, ...containerTools, ...imageTools, ...volumeTools, ...networkTools, ...apiTools];
 
@@ -38,7 +41,13 @@ export function createServer(options: ServerOptions): McpServer {
       },
       async (args: unknown) => {
         try {
-          return { content: [{ type: 'text' as const, text: render(await tool.run(ctx, args)) }] };
+          // A value that was masked on the way out must not come back in as the real one.
+          if (tool.kind !== 'read' && hasMaskedValue(args)) {
+            throw new Error('The arguments contain a masked env value (********). Read the real content first with show_env_values: true, then send that.');
+          }
+          const result = await tool.run(ctx, args);
+          const showEnv = (args as { show_env_values?: boolean } | undefined)?.show_env_values === true;
+          return { content: [{ type: 'text' as const, text: render(showEnv ? result : maskEnvFields(result)) }] };
         } catch (error) {
           return { content: [{ type: 'text' as const, text: error instanceof Error ? error.message : String(error) }], isError: true };
         }

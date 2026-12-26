@@ -154,6 +154,96 @@ describe('requests', () => {
   });
 });
 
+describe('feedback: env masking, default branch, compact lists, backup tools', () => {
+  const ENV = 'API_TOKEN=abc123\nGF_SECURITY_ADMIN_PASSWORD=admin\nPORT=8080\n# note\nSESSION_COOKIE="x y"\nEMPTY_KEY=\n';
+  const MASKED = 'API_TOKEN=********\nGF_SECURITY_ADMIN_PASSWORD=********\nPORT=8080\n# note\nSESSION_COOKIE=********\nEMPTY_KEY=\n';
+  const sync = { id: 's1', name: 'web', mode: 'deploy', branch: 'main', envContent: ENV, preDeployEnv: 'DEPLOY_KEY=k\nMODE=fast', repository: { name: 'infra' }, drift: { status: 'in_sync' } };
+
+  it('masks the values of credential-named variables in every answer, and shows them on request', async () => {
+    replies.set('GET /api/agents/0/gitops/syncs/s1', { body: JSON.stringify({ success: true, data: sync }) });
+    replies.set('PATCH /api/agents/0/gitops/syncs/s1', { body: JSON.stringify({ success: true, data: sync }) });
+    replies.set('GET /api/agents/0/projects/p1', { body: JSON.stringify({ success: true, data: { id: 'p1', envContent: ENV } }) });
+    const client = await connect();
+
+    const masked = JSON.parse((await call(client, 'git_sync_get', { sync_id: 's1' })).text);
+    expect(masked.data.envContent).toBe(MASKED);
+    expect(masked.data.preDeployEnv).toBe('DEPLOY_KEY=********\nMODE=fast');
+    expect(JSON.parse((await call(client, 'git_sync_update', { sync_id: 's1', auto_sync: true })).text).data.envContent).toBe(MASKED);
+    expect(JSON.parse((await call(client, 'project_get', { project_id: 'p1' })).text).data.envContent).toBe(MASKED);
+    expect(JSON.parse((await call(client, 'arcane_api_request', { method: 'GET', path: '/agents/0/gitops/syncs/s1' })).text).data.envContent).toBe(MASKED);
+
+    expect(JSON.parse((await call(client, 'git_sync_get', { sync_id: 's1', show_env_values: true })).text).data.envContent).toBe(ENV);
+    expect(JSON.parse((await call(client, 'project_get', { project_id: 'p1', show_env_values: true })).text).data.envContent).toBe(ENV);
+    expect(JSON.parse((await call(client, 'arcane_api_request', { method: 'GET', path: '/agents/0/gitops/syncs/s1', show_env_values: true })).text).data.envContent).toBe(ENV);
+  });
+
+  it('never sends a masked value back to Arcane', async () => {
+    const client = await connect();
+    for (const [name, args] of [
+      ['git_sync_update', { sync_id: 's1', env_content: MASKED }],
+      ['git_sync_update', { sync_id: 's1', extra: { preDeployEnv: 'DEPLOY_KEY=********' } }],
+      ['project_update', { project_id: 'p1', env_content: MASKED }],
+      ['arcane_api_request', { method: 'PATCH', path: '/agents/0/gitops/syncs/s1', body: { envContent: MASKED } }],
+    ] as const) {
+      const result = await call(client, name, args);
+      expect(result.isError, name).toBe(true);
+      expect(result.text).toContain('masked env value');
+    }
+    expect(seen).toEqual([]);
+    // Real content goes through.
+    await call(client, 'git_sync_update', { sync_id: 's1', env_content: ENV });
+    expect(JSON.parse(seen[0]!.body)).toEqual({ envContent: ENV });
+  });
+
+  it('browses the default branch of a repository when none is given', async () => {
+    replies.set('GET /api/gitops/repositories/r1/branches', { body: JSON.stringify({ success: true, data: { branches: [{ name: 'dev' }, { name: 'trunk', isDefault: true }] } }) });
+    const client = await connect();
+    await call(client, 'git_repository_files', { repository_id: 'r1', path: 'stacks' });
+    await call(client, 'git_repository_files', { repository_id: 'r1', branch: 'dev' });
+    expect(seen.map((request) => request.url)).toEqual([
+      '/api/gitops/repositories/r1/branches',
+      '/api/gitops/repositories/r1/files?branch=trunk&path=stacks',
+      '/api/gitops/repositories/r1/files?branch=dev',
+    ]);
+  });
+
+  it('returns short rows from the lists by default and the whole answer with verbose', async () => {
+    const project = { id: 'p1', name: 'web', status: 'running', serviceCount: 2, runningCount: 2, gitOpsManagedBy: 's1', gitOpsSyncMode: 'deploy', envContent: ENV, composeContent: 'services: {}', updateInfo: { hasUpdate: true, serviceUpdates: { web: {} }, updateInfoByRef: { a: {} } } };
+    replies.set('GET /api/agents/0/projects', { body: JSON.stringify({ success: true, data: [project], pagination: { totalItems: 1 } }) });
+    replies.set('GET /api/agents/0/gitops/syncs', { body: JSON.stringify({ success: true, data: [sync], counts: { totalSyncs: 1 } }) });
+    replies.set('GET /api/agents/0/containers', { body: JSON.stringify({ success: true, data: [{ id: 'c1', names: ['/web-1'], image: 'nginx', state: 'running', status: 'Up', ports: [{ privatePort: 80, publicPort: 8080, type: 'tcp' }, { privatePort: 443, type: 'tcp' }], labels: { 'com.docker.compose.project': 'web', other: 'x' }, mounts: [] }] }) });
+    const client = await connect();
+
+    expect(JSON.parse((await call(client, 'project_list')).text)).toEqual({
+      success: true,
+      data: [{ id: 'p1', name: 'web', status: 'running', serviceCount: 2, runningCount: 2, hasUpdate: true, gitSyncId: 's1', gitSyncMode: 'deploy' }],
+      pagination: { totalItems: 1 },
+    });
+    expect(JSON.parse((await call(client, 'git_sync_list')).text)).toEqual({ success: true, data: [{ id: 's1', name: 'web', mode: 'deploy', repositoryName: 'infra', branch: 'main' }], counts: { totalSyncs: 1 } });
+    expect(JSON.parse((await call(client, 'container_list')).text).data).toEqual([{ id: 'c1', name: 'web-1', image: 'nginx', state: 'running', status: 'Up', ports: ['8080->80/tcp'], project: 'web' }]);
+
+    const verbose = JSON.parse((await call(client, 'project_list', { verbose: true })).text);
+    expect(verbose.data[0].updateInfo.updateInfoByRef).toEqual({ a: {} });
+    expect(verbose.data[0].envContent).toBe(MASKED);
+  });
+
+  it('reaches the backup endpoints and the import', async () => {
+    const client = await connect();
+    await call(client, 'git_sync_backup_preview', { sync_id: 's1' });
+    await call(client, 'git_sync_backup_history', { sync_id: 's1', limit: 5 });
+    await call(client, 'git_sync_backup_history', { sync_id: 's1', commit: 'abc123' });
+    await call(client, 'git_sync_backup_resolve', { sync_id: 's1', strategy: 'use_arcane' });
+    await call(client, 'git_sync_import', { syncs: [{ syncName: 'web', gitRepo: 'https://example.com/r.git', branch: 'main', dockerComposePath: 'compose.yaml' }] });
+    expect(seen.map((request) => `${request.method} ${request.url} ${request.body}`)).toEqual([
+      'GET /api/agents/0/gitops/syncs/s1/backup/preview ',
+      'GET /api/agents/0/gitops/syncs/s1/backup/history?limit=5 ',
+      'GET /api/agents/0/gitops/syncs/s1/backup/history/abc123 ',
+      'POST /api/agents/0/gitops/syncs/s1/backup/resolve {"strategy":"use_arcane"}',
+      'POST /api/agents/0/gitops/syncs/import [{"syncName":"web","gitRepo":"https://example.com/r.git","branch":"main","dockerComposePath":"compose.yaml"}]',
+    ]);
+  });
+});
+
 describe('the built server over stdio', () => {
   it('starts with the API key from the environment, as an MCP client config provides it', async () => {
     const transport = new StdioClientTransport({ command: process.execPath, args: ['dist/index.js'], env: { ARCANE_URL: baseUrl, ARCANE_API_KEY: 'from-env', PATH: process.env.PATH ?? '' } });

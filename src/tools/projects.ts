@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { body, env, environmentArg, listArgs, listQuery, seg, tool, type Tool } from './define.js';
+import { body, compact, env, environmentArg, listArgs, listQuery, seg, showEnvArg, tool, verboseArg, type Tool } from './define.js';
 
 // A project is a compose stack managed by Arcane.
 
@@ -10,17 +10,21 @@ export const projectTools: Tool[] = [
   tool({
     name: 'project_list',
     title: 'List projects',
-    description: 'List the compose projects (stacks) of an environment with their status.',
+    description: 'List the compose projects (stacks) of an environment: id, name, status, service counts, whether an update is available, and the git sync that manages each.',
     kind: 'read',
-    input: { ...environmentArg, ...listArgs, status: z.string().optional().describe('Only projects with this status, for example "running" or "stopped".') },
-    run: (ctx, args) => ctx.client.request('GET', `${env(ctx, args)}/projects`, { query: { ...listQuery(args), status: args.status } }),
+    input: { ...environmentArg, ...listArgs, status: z.string().optional().describe('Only projects with this status, for example "running" or "stopped".'), ...verboseArg },
+    run: async (ctx, args) =>
+      compact(await ctx.client.request('GET', `${env(ctx, args)}/projects`, { query: { ...listQuery(args), status: args.status } }), args.verbose, (p) => ({
+        id: p.id, name: p.name, status: p.status, statusReason: p.statusReason, serviceCount: p.serviceCount, runningCount: p.runningCount,
+        hasUpdate: p.updateInfo?.hasUpdate, gitSyncId: p.gitOpsManagedBy, gitSyncMode: p.gitOpsSyncMode, isArchived: p.isArchived || undefined,
+      })),
   }),
   tool({
     name: 'project_get',
     title: 'Get project',
     description: 'Get one project: status, services, and the content of its compose and .env files.',
     kind: 'read',
-    input: { ...environmentArg, project_id: projectId },
+    input: { ...environmentArg, project_id: projectId, ...showEnvArg },
     run: (ctx, args) => ctx.client.request('GET', path(ctx, args)),
   }),
   tool({

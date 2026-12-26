@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { body, env, environmentArg, extraArg, listArgs, listQuery, seg, tool, type Tool } from './define.js';
+import { body, compact, env, environmentArg, extraArg, listArgs, listQuery, seg, showEnvArg, tool, verboseArg, type Tool } from './define.js';
 
 // Git repositories and credentials belong to the whole Arcane instance.
 // Git syncs live inside one environment.
@@ -118,8 +118,11 @@ export const gitTools: Tool[] = [
     title: 'List git repositories',
     description: 'List the git repositories configured in Arcane. Secrets are never returned, only whether one is stored.',
     kind: 'read',
-    input: { ...listArgs },
-    run: (ctx, args) => ctx.client.request('GET', '/gitops/repositories', { query: listQuery(args) }),
+    input: { ...listArgs, ...verboseArg },
+    run: async (ctx, args) =>
+      compact(await ctx.client.request('GET', '/gitops/repositories', { query: listQuery(args) }), args.verbose, (r) => ({
+        id: r.id, name: r.name, url: r.url, authType: r.authType, enabled: r.enabled, provider: r.provider, credentialId: r.credentialId, description: r.description,
+      })),
   }),
   tool({
     name: 'git_repository_get',
@@ -179,7 +182,18 @@ export const gitTools: Tool[] = [
       branch: z.string().optional().describe('Branch to browse; the default branch when omitted.'),
       path: z.string().optional().describe('Directory inside the repository; the root when omitted.'),
     },
-    run: (ctx, args) => ctx.client.request('GET', `/gitops/repositories/${seg(args.repository_id)}/files`, { query: { branch: args.branch, path: args.path } }),
+    run: async (ctx, args) => {
+      const repository = `/gitops/repositories/${seg(args.repository_id)}`;
+      let branch = args.branch;
+      if (!branch) {
+        // Arcane requires a branch here, so look the default one up.
+        const answer = (await ctx.client.request('GET', `${repository}/branches`)) as any;
+        const branches: { name: string; isDefault?: boolean }[] = answer?.data?.branches ?? answer?.branches ?? [];
+        branch = (branches.find((candidate) => candidate.isDefault) ?? branches[0])?.name;
+        if (!branch) throw new Error('The repository reports no branches; give the branch argument.');
+      }
+      return ctx.client.request('GET', `${repository}/files`, { query: { branch, path: args.path } });
+    },
   }),
 
   // ---- credentials ----
@@ -235,16 +249,25 @@ export const gitTools: Tool[] = [
       ...listArgs,
       repository_id: z.string().optional().describe('Only syncs of this repository.'),
       project_id: z.string().optional().describe('Only syncs of this project.'),
+      ...verboseArg,
     },
-    run: (ctx, args) =>
-      ctx.client.request('GET', `${env(ctx, args)}/gitops/syncs`, { query: { ...listQuery(args), repositoryId: args.repository_id, projectId: args.project_id } }),
+    run: async (ctx, args) =>
+      compact(
+        await ctx.client.request('GET', `${env(ctx, args)}/gitops/syncs`, { query: { ...listQuery(args), repositoryId: args.repository_id, projectId: args.project_id } }),
+        args.verbose,
+        (s) => ({
+          id: s.id, name: s.name, mode: s.mode, repositoryId: s.repositoryId, repositoryName: s.repository?.name, branch: s.branch, composePath: s.composePath,
+          projectId: s.projectId, projectName: s.projectName, autoSync: s.autoSync, syncInterval: s.syncInterval,
+          lastSyncStatus: s.lastSyncStatus, lastSyncAt: s.lastSyncAt, lastSyncCommit: s.lastSyncCommit, lastSyncError: s.lastSyncError, backupState: s.backupState,
+        }),
+      ),
   }),
   tool({
     name: 'git_sync_get',
     title: 'Get git sync',
     description: 'Get one git sync with its settings and the result of its last run.',
     kind: 'read',
-    input: { ...environmentArg, sync_id: syncId },
+    input: { ...environmentArg, sync_id: syncId, ...showEnvArg },
     run: (ctx, args) => ctx.client.request('GET', syncPath(ctx, args)),
   }),
   tool({
@@ -322,5 +345,52 @@ export const gitTools: Tool[] = [
     kind: 'read',
     input: { ...environmentArg, sync_id: syncId, path: z.string().optional().describe('Directory inside the repository; the root when omitted.') },
     run: (ctx, args) => ctx.client.request('GET', `${syncPath(ctx, args)}/files`, { query: { path: args.path } }),
+  }),
+  tool({
+    name: 'git_sync_backup_preview',
+    title: 'Preview git sync backup',
+    description: 'Show what the next run of a backup or bidirectional git sync would push to the repository and pull from it, without changing anything.',
+    kind: 'read',
+    input: { ...environmentArg, sync_id: syncId },
+    run: (ctx, args) => ctx.client.request('GET', `${syncPath(ctx, args)}/backup/preview`),
+  }),
+  tool({
+    name: 'git_sync_backup_history',
+    title: 'Get git sync backup history',
+    description: 'List the commits a backup or bidirectional git sync pushed, or show one of them when commit is given.',
+    kind: 'read',
+    input: {
+      ...environmentArg,
+      sync_id: syncId,
+      commit: z.string().optional().describe('Commit hash from the history, to see that one revision.'),
+      limit: z.number().int().min(1).max(200).optional().describe('Number of commits to list.'),
+    },
+    run: (ctx, args) =>
+      args.commit
+        ? ctx.client.request('GET', `${syncPath(ctx, args)}/backup/history/${seg(args.commit)}`)
+        : ctx.client.request('GET', `${syncPath(ctx, args)}/backup/history`, { query: { limit: args.limit } }),
+  }),
+  tool({
+    name: 'git_sync_backup_resolve',
+    title: 'Resolve git sync backup conflict',
+    description:
+      'Resolve a conflict of a backup or bidirectional git sync by choosing a side, then run the sync. use_arcane pushes the project files over the repository; use_repository overwrites the project files with the repository (bidirectional only).',
+    kind: 'destructive',
+    input: { ...environmentArg, sync_id: syncId, strategy: z.enum(['use_arcane', 'use_repository']) },
+    run: (ctx, args) => ctx.client.request('POST', `${syncPath(ctx, args)}/backup/resolve`, { body: { strategy: args.strategy }, timeoutMs: 15 * 60_000 }),
+  }),
+  tool({
+    name: 'git_sync_import',
+    title: 'Import git syncs',
+    description: 'Create several git syncs in one call. Each entry names the repository by URL; Arcane creates the repository when it does not know it.',
+    kind: 'write',
+    input: {
+      ...environmentArg,
+      syncs: z
+        .array(z.record(z.string(), z.unknown()))
+        .min(1)
+        .describe('One object per sync with Arcane\'s field names: syncName, gitRepo (URL), branch, dockerComposePath, and optionally projectName, autoSync, syncInterval, syncDirectory, redeployPolicy, pullImageAfterSync.'),
+    },
+    run: (ctx, args) => ctx.client.request('POST', `${env(ctx, args)}/gitops/syncs/import`, { body: args.syncs, timeoutMs: 15 * 60_000 }),
   }),
 ];
