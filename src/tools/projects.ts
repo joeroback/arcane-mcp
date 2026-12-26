@@ -26,7 +26,12 @@ export const projectTools: Tool[] = [
     description: 'Get one project: status, services, and the content of its compose and .env files. Credential-named values and passwords inside URLs are masked unless show_env_values is true; read with show_env_values before editing a file.',
     kind: 'read',
     input: { ...environmentArg, project_id: projectId, ...showEnvArg },
-    run: (ctx, args) => ctx.client.request('GET', path(ctx, args)),
+    run: async (ctx, args) => {
+      // Arcane returns the project without its files; the content of the compose and .env files comes from a second endpoint.
+      const project = (await ctx.client.request('GET', path(ctx, args))) as any;
+      const files = (await ctx.client.request('GET', `${path(ctx, args)}/compose`)) as any;
+      return { ...project, data: { ...(project?.data ?? {}), ...(files?.data ?? {}) } };
+    },
   }),
   tool({
     name: 'project_create',
