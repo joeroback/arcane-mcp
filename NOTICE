@@ -1,0 +1,18 @@
+arcane-mcp
+Copyright 2026 Joe Roback
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+arcane-mcp is an independent project. It is not affiliated with, endorsed by,
+or sponsored by the Arcane project or its authors.
+
+Third-party material
+--------------------
+
+spec/arcane-openapi-v3.5.0.json is the OpenAPI description of the Arcane REST
+API, taken unchanged from Arcane v3.5.0 (https://github.com/getarcaneapp/arcane).
+spec/operations.json is an index generated from it (method, path, summary,
+parameters) and is shipped in the npm package.
+
+Arcane is distributed under the BSD 3-Clause License, Copyright (c) 2025,
+Kyle Mendell. The licence text is in LICENSES/Arcane-BSD-3-Clause.txt.

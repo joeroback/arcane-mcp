@@ -1,0 +1,326 @@
+import { z } from 'zod';
+import { body, env, environmentArg, extraArg, listArgs, listQuery, seg, tool, type Tool } from './define.js';
+
+// Git repositories and credentials belong to the whole Arcane instance.
+// Git syncs live inside one environment.
+
+const repositoryFields = {
+  url: z.string().optional().describe('Clone URL, https or ssh.'),
+  auth_type: z.enum(['none', 'http', 'ssh']).optional().describe('How Arcane authenticates: none, http (username and token) or ssh (private key).'),
+  username: z.string().optional().describe('User name for http authentication.'),
+  token: z.string().optional().describe('Access token or password for http authentication.'),
+  ssh_key: z.string().optional().describe('Private key for ssh authentication.'),
+  credential_id: z.string().optional().describe('Use a stored git credential (git_credential_list) instead of a token or key given here.'),
+  ssh_host_key_verification: z.enum(['strict', 'accept_new', 'skip']).optional().describe('How the ssh host key is checked.'),
+  provider: z.enum(['github', 'gitlab', 'gitea', 'bitbucket']).optional().describe('Git hosting provider, if one of these.'),
+  description: z.string().optional(),
+  enabled: z.boolean().optional().describe('A disabled repository is not synced.'),
+  commit_author_name: z.string().optional().describe('Author name for commits Arcane pushes (backup syncs).'),
+  commit_author_email: z.string().optional().describe('Author e-mail for commits Arcane pushes.'),
+  ...extraArg,
+};
+
+function repositoryBody(args: Record<string, any>): Record<string, unknown> {
+  return body(
+    {
+      name: args.name,
+      url: args.url,
+      authType: args.auth_type,
+      username: args.username,
+      token: args.token,
+      sshKey: args.ssh_key,
+      credentialId: args.credential_id,
+      sshHostKeyVerification: args.ssh_host_key_verification,
+      provider: args.provider,
+      description: args.description,
+      enabled: args.enabled,
+      commitAuthorName: args.commit_author_name,
+      commitAuthorEmail: args.commit_author_email,
+    },
+    args.extra,
+  );
+}
+
+const credentialFields = {
+  auth_type: z.enum(['http', 'ssh']).optional().describe('http (username and token) or ssh (private key).'),
+  host: z.string().optional().describe('Git host the credential is for, for example github.com.'),
+  username: z.string().optional(),
+  token: z.string().optional().describe('Access token or password (http).'),
+  ssh_key: z.string().optional().describe('Private key (ssh).'),
+  ssh_key_passphrase: z.string().optional().describe('Passphrase of the private key, if it has one.'),
+};
+
+function credentialBody(args: Record<string, any>): Record<string, unknown> {
+  return body({
+    name: args.name,
+    authType: args.auth_type,
+    host: args.host,
+    username: args.username,
+    token: args.token,
+    sshKey: args.ssh_key,
+    sshKeyPassphrase: args.ssh_key_passphrase,
+  });
+}
+
+const syncFields = {
+  branch: z.string().optional().describe('Branch to sync.'),
+  compose_path: z.string().optional().describe('Path of the compose file inside the repository, for example "stacks/web/compose.yaml".'),
+  compose_override_path: z.string().optional().describe('Path of a compose override file inside the repository.'),
+  project_name: z.string().optional().describe('Name of the project the sync creates or manages. Defaults to the sync name.'),
+  auto_sync: z.boolean().optional().describe('Run the sync on a schedule.'),
+  sync_interval: z.number().int().min(1).optional().describe('Minutes between scheduled runs.'),
+  sync_directory: z.boolean().optional().describe('Sync the whole directory of the compose file, not only the compose file.'),
+  redeploy_policy: z.enum(['running', 'always', 'never']).optional().describe('When a run redeploys the project: only if it is running, always, or never.'),
+  pull_image_after_sync: z.boolean().optional().describe('Pull images after a run.'),
+  env_content: z.string().optional().describe('Content of a .env file Arcane adds to the project.'),
+  backup_on_save: z.boolean().optional().describe('Backup and bidirectional syncs: push when project files are saved in Arcane.'),
+  backup_paths: z.array(z.string()).optional().describe('Backup and bidirectional syncs: project paths to push.'),
+  commit_message: z.string().optional().describe('Backup and bidirectional syncs: commit message for pushes.'),
+  ...extraArg,
+};
+
+function syncBody(args: Record<string, any>): Record<string, unknown> {
+  return body(
+    {
+      name: args.name,
+      repositoryId: args.repository_id,
+      branch: args.branch,
+      composePath: args.compose_path,
+      composeOverridePath: args.compose_override_path,
+      projectName: args.project_name,
+      projectId: args.project_id,
+      mode: args.mode,
+      targetType: args.target_type,
+      backupDirectory: args.backup_directory,
+      autoSync: args.auto_sync,
+      syncInterval: args.sync_interval,
+      syncDirectory: args.sync_directory,
+      redeployPolicy: args.redeploy_policy,
+      pullImageAfterSync: args.pull_image_after_sync,
+      envContent: args.env_content,
+      backupOnSave: args.backup_on_save,
+      backupPaths: args.backup_paths,
+      commitMessage: args.commit_message,
+    },
+    args.extra,
+  );
+}
+
+const repositoryId = z.string().describe('Git repository id, from git_repository_list.');
+const credentialId = z.string().describe('Git credential id, from git_credential_list.');
+const syncId = z.string().describe('Git sync id, from git_sync_list.');
+const syncPath = (ctx: Parameters<Tool['run']>[0], args: { environment_id?: string; sync_id: string }) => `${env(ctx, args)}/gitops/syncs/${seg(args.sync_id)}`;
+
+export const gitTools: Tool[] = [
+  // ---- repositories ----
+  tool({
+    name: 'git_repository_list',
+    title: 'List git repositories',
+    description: 'List the git repositories configured in Arcane. Secrets are never returned, only whether one is stored.',
+    kind: 'read',
+    input: { ...listArgs },
+    run: (ctx, args) => ctx.client.request('GET', '/gitops/repositories', { query: listQuery(args) }),
+  }),
+  tool({
+    name: 'git_repository_get',
+    title: 'Get git repository',
+    description: 'Get one git repository by id.',
+    kind: 'read',
+    input: { repository_id: repositoryId },
+    run: (ctx, args) => ctx.client.request('GET', `/gitops/repositories/${seg(args.repository_id)}`),
+  }),
+  tool({
+    name: 'git_repository_create',
+    title: 'Create git repository',
+    description: 'Add a git repository to Arcane so git syncs can use it. Give the URL and, for a private repository, either a stored credential or a token or ssh key.',
+    kind: 'write',
+    input: { name: z.string().describe('Name of the repository in Arcane.'), ...repositoryFields, url: z.string().describe('Clone URL, https or ssh.') },
+    run: (ctx, args) => ctx.client.request('POST', '/gitops/repositories', { body: repositoryBody(args) }),
+  }),
+  tool({
+    name: 'git_repository_update',
+    title: 'Update git repository',
+    description: 'Change a git repository. Only the fields given are changed.',
+    kind: 'write',
+    input: { repository_id: repositoryId, name: z.string().optional(), ...repositoryFields },
+    run: (ctx, args) => ctx.client.request('PATCH', `/gitops/repositories/${seg(args.repository_id)}`, { body: repositoryBody(args) }),
+  }),
+  tool({
+    name: 'git_repository_delete',
+    title: 'Delete git repository',
+    description: 'Remove a git repository from Arcane. Arcane refuses while git syncs still use it.',
+    kind: 'destructive',
+    input: { repository_id: repositoryId },
+    run: (ctx, args) => ctx.client.request('DELETE', `/gitops/repositories/${seg(args.repository_id)}`),
+  }),
+  tool({
+    name: 'git_repository_test',
+    title: 'Test git repository',
+    description: 'Check that Arcane can reach and authenticate to a git repository.',
+    kind: 'read',
+    input: { repository_id: repositoryId, branch: z.string().optional().describe('Branch to check; the default branch when omitted.') },
+    run: (ctx, args) => ctx.client.request('POST', `/gitops/repositories/${seg(args.repository_id)}`, { query: { action: 'test', branch: args.branch } }),
+  }),
+  tool({
+    name: 'git_repository_branches',
+    title: 'List branches',
+    description: 'List the branches of a git repository.',
+    kind: 'read',
+    input: { repository_id: repositoryId },
+    run: (ctx, args) => ctx.client.request('GET', `/gitops/repositories/${seg(args.repository_id)}/branches`),
+  }),
+  tool({
+    name: 'git_repository_files',
+    title: 'Browse repository files',
+    description: 'List the files and directories at a path of a branch, for example to find the compose file for a git sync.',
+    kind: 'read',
+    input: {
+      repository_id: repositoryId,
+      branch: z.string().optional().describe('Branch to browse; the default branch when omitted.'),
+      path: z.string().optional().describe('Directory inside the repository; the root when omitted.'),
+    },
+    run: (ctx, args) => ctx.client.request('GET', `/gitops/repositories/${seg(args.repository_id)}/files`, { query: { branch: args.branch, path: args.path } }),
+  }),
+
+  // ---- credentials ----
+  tool({
+    name: 'git_credential_list',
+    title: 'List git credentials',
+    description: 'List the stored git credentials that repositories can share. Secrets are never returned.',
+    kind: 'read',
+    input: {},
+    run: (ctx) => ctx.client.request('GET', '/gitops/credentials'),
+  }),
+  tool({
+    name: 'git_credential_create',
+    title: 'Create git credential',
+    description: 'Store a git credential (an http token or an ssh key) that several repositories can use.',
+    kind: 'write',
+    input: { name: z.string().describe('Name of the credential.'), ...credentialFields },
+    run: (ctx, args) => ctx.client.request('POST', '/gitops/credentials', { body: credentialBody(args) }),
+  }),
+  tool({
+    name: 'git_credential_update',
+    title: 'Update git credential',
+    description: 'Change a stored git credential. Only the fields given are changed.',
+    kind: 'write',
+    input: { credential_id: credentialId, name: z.string().optional(), ...credentialFields },
+    run: (ctx, args) => ctx.client.request('PATCH', `/gitops/credentials/${seg(args.credential_id)}`, { body: credentialBody(args) }),
+  }),
+  tool({
+    name: 'git_credential_delete',
+    title: 'Delete git credential',
+    description: 'Delete a stored git credential.',
+    kind: 'destructive',
+    input: { credential_id: credentialId },
+    run: (ctx, args) => ctx.client.request('DELETE', `/gitops/credentials/${seg(args.credential_id)}`),
+  }),
+  tool({
+    name: 'git_credential_public_key',
+    title: 'Get credential public key',
+    description: 'Get the public key of an ssh git credential, to add it as a deploy key on the git host.',
+    kind: 'read',
+    input: { credential_id: credentialId },
+    run: (ctx, args) => ctx.client.request('GET', `/gitops/credentials/${seg(args.credential_id)}/public-key`),
+  }),
+
+  // ---- syncs ----
+  tool({
+    name: 'git_sync_list',
+    title: 'List git syncs',
+    description: 'List the git syncs of an environment with their last run status. A git sync deploys a compose project from a repository branch, or backs a project up to one.',
+    kind: 'read',
+    input: {
+      ...environmentArg,
+      ...listArgs,
+      repository_id: z.string().optional().describe('Only syncs of this repository.'),
+      project_id: z.string().optional().describe('Only syncs of this project.'),
+    },
+    run: (ctx, args) =>
+      ctx.client.request('GET', `${env(ctx, args)}/gitops/syncs`, { query: { ...listQuery(args), repositoryId: args.repository_id, projectId: args.project_id } }),
+  }),
+  tool({
+    name: 'git_sync_get',
+    title: 'Get git sync',
+    description: 'Get one git sync with its settings and the result of its last run.',
+    kind: 'read',
+    input: { ...environmentArg, sync_id: syncId },
+    run: (ctx, args) => ctx.client.request('GET', syncPath(ctx, args)),
+  }),
+  tool({
+    name: 'git_sync_create',
+    title: 'Create git sync',
+    description:
+      'Create a git sync. Mode "deploy" (default) pulls a compose file from a repository branch into a project and can redeploy it; "backup" pushes the files of an existing project to the repository; "bidirectional" does both. ' +
+      'A deploy sync without project_id creates the project on its first run. Run it with git_sync_run.',
+    kind: 'write',
+    input: {
+      ...environmentArg,
+      name: z.string().describe('Name of the sync.'),
+      repository_id: z.string().describe('Git repository id, from git_repository_list.'),
+      ...syncFields,
+      branch: z.string().describe('Branch to sync.'),
+      compose_path: z.string().describe('Path of the compose file inside the repository, for example "stacks/web/compose.yaml".'),
+      mode: z.enum(['deploy', 'backup', 'bidirectional']).optional().describe('Direction of the sync; "deploy" when omitted. Cannot be changed later.'),
+      project_id: z.string().optional().describe('Existing project to attach the sync to (required for backup). Cannot be changed later.'),
+      backup_directory: z.string().optional().describe('Backup and bidirectional syncs: directory in the repository to push to. Cannot be changed later.'),
+      target_type: z.enum(['project', 'swarm_stack']).optional().describe('What the sync deploys; "project" when omitted.'),
+    },
+    run: (ctx, args) => ctx.client.request('POST', `${env(ctx, args)}/gitops/syncs`, { body: syncBody(args), timeoutMs: 15 * 60_000 }),
+  }),
+  tool({
+    name: 'git_sync_update',
+    title: 'Update git sync',
+    description: 'Change a git sync. Only the fields given are changed. To pause scheduled runs set auto_sync to false. The mode, the project and the backup directory cannot be changed: delete and recreate the sync.',
+    kind: 'write',
+    input: {
+      ...environmentArg,
+      sync_id: syncId,
+      name: z.string().optional(),
+      repository_id: z.string().optional().describe('Git repository id, from git_repository_list.'),
+      ...syncFields,
+    },
+    run: (ctx, args) => ctx.client.request('PATCH', syncPath(ctx, args), { body: syncBody(args) }),
+  }),
+  tool({
+    name: 'git_sync_delete',
+    title: 'Delete git sync',
+    description: 'Delete a git sync. The project it deployed stays unless remove_project is true.',
+    kind: 'destructive',
+    input: {
+      ...environmentArg,
+      sync_id: syncId,
+      remove_project: z.boolean().default(false).describe('Also remove the project (stack) the sync deployed. Default false.'),
+    },
+    run: (ctx, args) => ctx.client.request('DELETE', syncPath(ctx, args), { query: { removeStack: args.remove_project || undefined } }),
+  }),
+  tool({
+    name: 'git_sync_run',
+    title: 'Run git sync',
+    description: 'Run a git sync now instead of waiting for its schedule. Depending on its redeploy policy the containers of the project are recreated. Can take minutes.',
+    kind: 'write',
+    input: {
+      ...environmentArg,
+      sync_id: syncId,
+      changed_files_only: z.boolean().default(false).describe('Skip the run when no synced file changed since the last successful run.'),
+    },
+    run: (ctx, args) =>
+      ctx.client.request('POST', syncPath(ctx, args), { query: { action: 'sync', changedFilesOnly: args.changed_files_only || undefined }, timeoutMs: 15 * 60_000 }),
+  }),
+  tool({
+    name: 'git_sync_status',
+    title: 'Get git sync status',
+    description: 'Get the status of a git sync: last run, commit, error, next scheduled run, and optionally whether the project drifted from the repository.',
+    kind: 'read',
+    input: { ...environmentArg, sync_id: syncId, check_drift: z.boolean().default(false).describe('Also compare the project with the repository.') },
+    run: (ctx, args) => ctx.client.request('GET', `${syncPath(ctx, args)}/status`, { query: { checkDrift: args.check_drift || undefined } }),
+  }),
+  tool({
+    name: 'git_sync_files',
+    title: 'Browse git sync files',
+    description: 'List the files of the repository branch a git sync uses, at a path.',
+    kind: 'read',
+    input: { ...environmentArg, sync_id: syncId, path: z.string().optional().describe('Directory inside the repository; the root when omitted.') },
+    run: (ctx, args) => ctx.client.request('GET', `${syncPath(ctx, args)}/files`, { query: { path: args.path } }),
+  }),
+];

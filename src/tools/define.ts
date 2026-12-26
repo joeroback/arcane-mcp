@@ -1,0 +1,74 @@
+import { z } from 'zod';
+import type { ArcaneClient, Query } from '../client.js';
+
+export interface Context {
+  client: ArcaneClient;
+  /** The environment used when a tool call names none. */
+  defaultEnvironment: string;
+}
+
+export type Kind = 'read' | 'write' | 'destructive';
+
+export interface Tool {
+  name: string;
+  title: string;
+  description: string;
+  kind: Kind;
+  input: z.ZodRawShape;
+  run(ctx: Context, args: any): Promise<unknown>;
+}
+
+export function tool<S extends z.ZodRawShape>(definition: {
+  name: string;
+  title: string;
+  description: string;
+  kind: Kind;
+  input: S;
+  run(ctx: Context, args: z.infer<z.ZodObject<S>>): Promise<unknown>;
+}): Tool {
+  return definition;
+}
+
+/** Argument shared by every tool that works inside one Arcane environment. */
+export const environmentArg = {
+  environment_id: z.string().optional().describe('Arcane environment id (see environment_list). Defaults to ARCANE_ENVIRONMENT_ID, or "0", the local environment.'),
+};
+
+/** Paging and search arguments shared by the list tools. */
+export const listArgs = {
+  search: z.string().optional().describe('Only rows matching this text.'),
+  limit: z.number().int().min(1).max(200).default(20).describe('Rows per page (default 20).'),
+  offset: z.number().int().min(0).default(0).describe('Rows to skip (default 0).'),
+  sort: z.string().optional().describe('Field to sort by, as Arcane names it (for example "name" or "createdAt").'),
+  order: z.enum(['asc', 'desc']).optional().describe('Sort direction.'),
+};
+
+export function listQuery(args: { search?: string; limit: number; offset: number; sort?: string; order?: string }): Query {
+  return { search: args.search, limit: args.limit, start: args.offset, sort: args.sort, order: args.order };
+}
+
+/** One path segment, percent-encoded. */
+export function seg(value: string): string {
+  return encodeURIComponent(value);
+}
+
+/** The path prefix of the environment a call addresses. */
+export function env(ctx: Context, args: { environment_id?: string }): string {
+  return `/agents/${seg(args.environment_id ?? ctx.defaultEnvironment)}`;
+}
+
+/** Copies the given fields into a request body under Arcane's names, leaving out what was not given. */
+export function body(fields: Record<string, unknown>, extra?: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...(extra ?? {}) };
+  for (const [name, value] of Object.entries(fields)) {
+    if (value !== undefined) out[name] = value;
+  }
+  return out;
+}
+
+export const extraArg = {
+  extra: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe('Further fields for the request body under Arcane\'s own camelCase names. Find them with arcane_api_search.'),
+};
