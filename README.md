@@ -24,7 +24,7 @@ Open `claude_desktop_config.json` (Settings > Developer > Edit Config; on macOS 
   "mcpServers": {
     "arcane": {
       "command": "npx",
-      "args": ["-y", "github:joeroback/arcane-mcp#v0.3.1"],
+      "args": ["-y", "github:joeroback/arcane-mcp#v0.3.2"],
       "env": {
         "ARCANE_URL": "http://your-arcane-host:3552",
         "ARCANE_API_KEY": "your-api-key"
@@ -42,13 +42,13 @@ Then quit and reopen Claude Desktop.
 claude mcp add --transport stdio arcane \
   --env ARCANE_URL=http://your-arcane-host:3552 \
   --env ARCANE_API_KEY=your-api-key \
-  -- npx -y "github:joeroback/arcane-mcp#v0.3.1"
+  -- npx -y "github:joeroback/arcane-mcp#v0.3.2"
 ```
 
 ### Notes on installing from GitHub
 
 - The first start clones and builds the server, which takes a while. Run
-  `npx -y "github:joeroback/arcane-mcp#v0.3.1" --version` once in a terminal first, so the
+  `npx -y "github:joeroback/arcane-mcp#v0.3.2" --version` once in a terminal first, so the
   client finds it already cached.
 - To move to a newer release, change the tag in the config. If you use `#trunk`, `npx` keeps
   its cached copy: clear it with `npx clear-npx-cache` to pick up new commits.
@@ -57,7 +57,7 @@ claude mcp add --transport stdio arcane \
 - From a checkout instead: `npm install`, then `"command": "node"` with
   `"args": ["/path/to/arcane-mcp/dist/index.js"]`.
 
-Once the package is published to npm, `github:joeroback/arcane-mcp#v0.3.1` can be replaced by
+Once the package is published to npm, `github:joeroback/arcane-mcp#v0.3.2` can be replaced by
 `@joeroback/arcane-mcp`.
 
 ## Configuration
@@ -99,8 +99,8 @@ Credentials are masked in what the tools return, by the name of the variable onl
   `BYPASS`, `SSH_AUTH_SOCK`, `GF_AUTH_ANONYMOUS_ENABLED`, `PWD` and `OLDPWD` are not.
 - A switch (`true`, `false`, `yes`, `no`, `on`, `off`) is always shown.
 - The password inside a URL is masked wherever it stands: `postgres://user:********@host/db`.
-- A value that only refers to a variable (`${DB_PASS}`) is left as it is; of
-  `${DB_PASS:-default}` the default is masked.
+- A value that only refers to a variable (`${DB_PASS}`, `${DB_PASS:?message}`) is left as it
+  is; of `${DB_PASS:-default}` the default is masked.
 
 This covers env file content (`envContent`, `preDeployEnv`, a project's `.env`), container
 environments (`env`, `environment`), labels, command lines (`cmd`, `entrypoint`, `command`,
@@ -123,7 +123,9 @@ sent to Arcane; Arcane does not return them afterwards.
 
 Ask Claude something like: *"Add the repository https://github.com/me/homelab.git to Arcane and
 create a git sync that deploys `stacks/web/compose.yaml` from `main` every 15 minutes."*
-It will call `git_repository_create`, then `git_sync_create`, and `git_sync_run` to deploy.
+It will call `git_repository_create`, then `git_sync_create`. Arcane runs a new sync once
+right away, which creates the project; with the default redeploy policy the project is not
+started until `project_deploy`, or until the sync is created with `redeploy_policy: always`.
 
 ## Development
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { body, compact, env, environmentArg, listArgs, listQuery, seg, showEnvArg, tool, verboseArg, type Tool } from './define.js';
+import { ArcaneError } from '../client.js';
+import { PROJECT_DELETE_HINT, body, compact, env, environmentArg, listArgs, listQuery, seg, showEnvArg, tool, verboseArg, type Tool } from './define.js';
 
 // A project is a compose stack managed by Arcane.
 
@@ -108,6 +109,13 @@ export const projectTools: Tool[] = [
       remove_files: z.boolean().default(false).describe('Also delete the project directory with its compose and .env files.'),
       remove_volumes: z.boolean().default(false).describe('Also delete the volumes of the project. Their data is lost.'),
     },
-    run: (ctx, args) => ctx.client.request('DELETE', path(ctx, args), { body: { removeFiles: args.remove_files, removeVolumes: args.remove_volumes }, timeoutMs: 10 * 60_000 }),
+    run: async (ctx, args) => {
+      try {
+        return await ctx.client.request('DELETE', path(ctx, args), { body: { removeFiles: args.remove_files, removeVolumes: args.remove_volumes }, timeoutMs: 10 * 60_000 });
+      } catch (error) {
+        if (error instanceof ArcaneError && error.status >= 500) throw new ArcaneError(error.status, `${error.message}\n${PROJECT_DELETE_HINT}`);
+        throw error;
+      }
+    },
   }),
 ];

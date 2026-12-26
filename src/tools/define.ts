@@ -90,6 +90,10 @@ export function compact(response: unknown, verbose: boolean, pick: (row: Row) =>
   return { ...answer, data: rows };
 }
 
+/** What to try when Arcane cannot take a project down. */
+export const PROJECT_DELETE_HINT =
+  'If the compose file has required variables (${NAME:?message}) without a value, Arcane cannot take the project down: give them any value with project_update (env_content), then delete the project again.';
+
 export const extraArg = {
   extra: z
     .record(z.string(), z.unknown())

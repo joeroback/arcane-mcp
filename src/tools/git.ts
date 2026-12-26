@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { body, compact, env, environmentArg, extraArg, listArgs, listQuery, seg, showEnvArg, tool, verboseArg, type Tool } from './define.js';
+import { ArcaneError } from '../client.js';
+import { PROJECT_DELETE_HINT, body, compact, env, environmentArg, extraArg, listArgs, listQuery, seg, showEnvArg, tool, verboseArg, type Tool } from './define.js';
 
 // Git repositories and credentials belong to the whole Arcane instance.
 // Git syncs live inside one environment.
@@ -275,7 +276,8 @@ export const gitTools: Tool[] = [
     title: 'Create git sync',
     description:
       'Create a git sync. Mode "deploy" (default) pulls a compose file from a repository branch into a project and can redeploy it; "backup" pushes the files of an existing project to the repository; "bidirectional" does both. ' +
-      'A deploy sync without project_id creates the project on its first run. Run it with git_sync_run.',
+      'Arcane runs a new sync once, right away, inside this call: a deploy sync without project_id creates its project then. With redeploy_policy "running" (default) or "never" a new project gets its files and is not started; with "always" it is deployed and started; a backup sync pushes its first commit. ' +
+      'The call succeeds even when that first run fails: check lastSyncStatus and lastSyncError in the answer. Later runs: git_sync_run, or the schedule with auto_sync.',
     kind: 'write',
     input: {
       ...environmentArg,
@@ -308,14 +310,38 @@ export const gitTools: Tool[] = [
   tool({
     name: 'git_sync_delete',
     title: 'Delete git sync',
-    description: 'Delete a git sync. The project it deployed stays unless remove_project is true.',
+    description:
+      'Delete a git sync. The project it deployed stays unless remove_project is true: then the project is deleted after the sync, with its containers and files; its volumes are kept unless remove_volumes is true. ' +
+      'The answer says for each of the two whether it was deleted.',
     kind: 'destructive',
     input: {
       ...environmentArg,
       sync_id: syncId,
-      remove_project: z.boolean().default(false).describe('Also remove the project (stack) the sync deployed. Default false.'),
+      remove_project: z.boolean().default(false).describe('Also delete the project (or swarm stack) the sync deployed. Default false.'),
+      remove_volumes: z.boolean().default(false).describe('With remove_project: also delete the volumes of the project. Their data is lost. Default false.'),
     },
-    run: (ctx, args) => ctx.client.request('DELETE', syncPath(ctx, args), { query: { removeStack: args.remove_project || undefined } }),
+    run: async (ctx, args) => {
+      // Arcane's own flag (removeStack) only removes a swarm stack. A compose project is deleted here, after the sync.
+      let sync: { projectId?: string; projectName?: string; targetType?: string } = {};
+      if (args.remove_project) sync = ((await ctx.client.request('GET', syncPath(ctx, args))) as any)?.data ?? {};
+      const swarm = sync.targetType === 'swarm_stack';
+      const answer = (await ctx.client.request('DELETE', syncPath(ctx, args), { query: { removeStack: (args.remove_project && swarm) || undefined } })) as any;
+      if (!args.remove_project || swarm) return answer;
+
+      const result: Record<string, unknown> = { sync_deleted: true, message: answer?.data?.message, project_id: sync.projectId ?? null, project_name: sync.projectName ?? null };
+      if (!sync.projectId) return { ...result, project_deleted: false, project_error: 'The sync had no project, so there was nothing more to delete.' };
+      try {
+        await ctx.client.request('DELETE', `${env(ctx, args)}/projects/${seg(sync.projectId)}`, { body: { removeFiles: true, removeVolumes: args.remove_volumes }, timeoutMs: 10 * 60_000 });
+        return { ...result, project_deleted: true };
+      } catch (error) {
+        return {
+          ...result,
+          project_deleted: false,
+          project_error: error instanceof ArcaneError ? error.message : String(error),
+          next: `The sync is deleted and the project is still there. ${PROJECT_DELETE_HINT} Then call project_delete with project_id ${sync.projectId}.`,
+        };
+      }
+    },
   }),
   tool({
     name: 'git_sync_run',
@@ -382,14 +408,14 @@ export const gitTools: Tool[] = [
   tool({
     name: 'git_sync_import',
     title: 'Import git syncs',
-    description: 'Create several git syncs in one call. Each entry names the repository by URL; Arcane creates the repository when it does not know it.',
+    description: 'Create several deploy syncs in one call. Each entry names a git repository that already exists in Arcane, by its name. Arcane runs every new sync once, right away; check lastSyncStatus of each afterwards with git_sync_list.',
     kind: 'write',
     input: {
       ...environmentArg,
       syncs: z
         .array(z.record(z.string(), z.unknown()))
         .min(1)
-        .describe('One object per sync with Arcane\'s field names: syncName, gitRepo (URL), branch, dockerComposePath, and optionally projectName, autoSync, syncInterval, syncDirectory, redeployPolicy, pullImageAfterSync.'),
+        .describe('One object per sync with Arcane\'s field names: syncName, gitRepo (the name of the repository in Arcane), branch, dockerComposePath, and optionally projectName, autoSync, syncInterval, syncDirectory, redeployPolicy, pullImageAfterSync.'),
     },
     run: (ctx, args) => ctx.client.request('POST', `${env(ctx, args)}/gitops/syncs/import`, { body: args.syncs, timeoutMs: 15 * 60_000 }),
   }),

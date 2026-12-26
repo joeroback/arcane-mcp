@@ -4,7 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { isSecretName, maskEnvContent, maskText } from '../src/env.js';
+import { isSecretName, maskComposeContent, maskEnvContent, maskText } from '../src/env.js';
 import { allTools, createServer } from '../src/server.js';
 
 // A stand-in for Arcane: records every request and answers from a table.
@@ -102,11 +102,11 @@ describe('requests', () => {
     const client = await connect();
     await call(client, 'git_sync_create', { name: 'web', repository_id: 'r1', branch: 'main', compose_path: 'web/compose.yaml', auto_sync: true, sync_interval: 15, extra: { preDeployTimeoutSec: 60 } });
     await call(client, 'git_sync_run', { sync_id: 's 1', environment_id: 'edge' });
-    await call(client, 'git_sync_delete', { sync_id: 's1', remove_project: true });
+    await call(client, 'git_sync_delete', { sync_id: 's1' });
     expect(seen.map((request) => `${request.method} ${request.url}`)).toEqual([
       'POST /api/agents/0/gitops/syncs',
       'POST /api/agents/edge/gitops/syncs/s%201?action=sync',
-      'DELETE /api/agents/0/gitops/syncs/s1?removeStack=true',
+      'DELETE /api/agents/0/gitops/syncs/s1',
     ]);
     expect(JSON.parse(seen[0]!.body)).toEqual({ preDeployTimeoutSec: 60, name: 'web', repositoryId: 'r1', branch: 'main', composePath: 'web/compose.yaml', autoSync: true, syncInterval: 15 });
   });
@@ -331,6 +331,56 @@ describe('feedback round 3: name segments, switches, defaults, commands, labels,
     expect(maskText('GET /items?page=2 took 3ms author=bob --verbose --count 3')).toBe('GET /items?page=2 took 3ms author=bob --verbose --count 3');
     // A known limit: a plain "name: value" in a log line is left as it is.
     expect(maskText('password: fake123')).toBe('password: fake123');
+  });
+});
+
+describe('feedback round 4: sync delete with its project, required-variable messages', () => {
+  it('deletes the project of a compose sync after the sync, and keeps volumes unless asked', async () => {
+    replies.set('GET /api/agents/0/gitops/syncs/s1', { body: JSON.stringify({ success: true, data: { id: 's1', projectId: 'p1', projectName: 'web', targetType: 'project' } }) });
+    replies.set('DELETE /api/agents/0/gitops/syncs/s1', { body: JSON.stringify({ success: true, data: { message: 'Sync deleted successfully' } }) });
+    const client = await connect();
+    expect(JSON.parse((await call(client, 'git_sync_delete', { sync_id: 's1', remove_project: true })).text)).toEqual({ sync_deleted: true, message: 'Sync deleted successfully', project_id: 'p1', project_name: 'web', project_deleted: true });
+    expect(seen.map((request) => `${request.method} ${request.url} ${request.body}`)).toEqual([
+      'GET /api/agents/0/gitops/syncs/s1 ',
+      'DELETE /api/agents/0/gitops/syncs/s1 ',
+      'DELETE /api/agents/0/projects/p1 {"removeFiles":true,"removeVolumes":false}',
+    ]);
+    seen.length = 0;
+    await call(client, 'git_sync_delete', { sync_id: 's1', remove_project: true, remove_volumes: true });
+    expect(seen[2]!.body).toBe('{"removeFiles":true,"removeVolumes":true}');
+    seen.length = 0;
+    await call(client, 'git_sync_delete', { sync_id: 's1' });
+    expect(seen.map((request) => `${request.method} ${request.url}`)).toEqual(['DELETE /api/agents/0/gitops/syncs/s1']);
+  });
+
+  it('says so when the sync is gone and the project could not be deleted', async () => {
+    replies.set('GET /api/agents/0/gitops/syncs/s1', { body: JSON.stringify({ success: true, data: { id: 's1', projectId: 'p1', projectName: 'web' } }) });
+    replies.set('DELETE /api/agents/0/projects/p1', { status: 500, body: JSON.stringify({ detail: 'Failed to destroy project: required variable SLACK_BOT_TOKEN is missing a value' }) });
+    const client = await connect();
+    const result = await call(client, 'git_sync_delete', { sync_id: 's1', remove_project: true });
+    expect(result.isError).toBe(false);
+    const answer = JSON.parse(result.text);
+    expect(answer).toMatchObject({ sync_deleted: true, project_deleted: false, project_id: 'p1' });
+    expect(answer.project_error).toContain('required variable SLACK_BOT_TOKEN is missing a value');
+    expect(answer.next).toContain('project_update');
+
+    const direct = await call(client, 'project_delete', { project_id: 'p1' });
+    expect(direct.isError).toBe(true);
+    expect(direct.text).toContain('give them any value with project_update');
+  });
+
+  it('uses the swarm flag of Arcane for a swarm stack sync', async () => {
+    replies.set('GET /api/agents/0/gitops/syncs/s1', { body: JSON.stringify({ success: true, data: { id: 's1', targetType: 'swarm_stack', projectName: 'web' } }) });
+    const client = await connect();
+    await call(client, 'git_sync_delete', { sync_id: 's1', remove_project: true });
+    expect(seen.map((request) => `${request.method} ${request.url}`)).toEqual(['GET /api/agents/0/gitops/syncs/s1', 'DELETE /api/agents/0/gitops/syncs/s1?removeStack=true']);
+  });
+
+  it('leaves the message of a required variable readable and still masks defaults', () => {
+    const compose = ['      - SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN:?set SLACK_BOT_TOKEN}', '      - API_KEY=${API_KEY?missing}', '      DB_PASSWORD: ${DB_PASSWORD:?required}', '      - DB_PASSWORD=${DB_PASSWORD:-fake}', '      - DB_PASSWORD=${DB_PASSWORD-fake}'].join('\n');
+    expect(maskComposeContent(compose)).toBe(
+      ['      - SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN:?set SLACK_BOT_TOKEN}', '      - API_KEY=${API_KEY?missing}', '      DB_PASSWORD: ${DB_PASSWORD:?required}', '      - DB_PASSWORD=${DB_PASSWORD:-********}', '      - DB_PASSWORD=${DB_PASSWORD-********}'].join('\n'),
+    );
   });
 });
 

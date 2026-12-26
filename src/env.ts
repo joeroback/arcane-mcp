@@ -43,7 +43,7 @@ export function isSecretName(name: string): boolean {
 
 /** A value that only points at a variable (${DB_PASS}, $DB_PASS) holds nothing to hide; one with a default does. */
 function isReference(value: string): boolean {
-  return /^["']?\$(\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)["']?$/.test(value.trim());
+  return /^["']?\$(\{[A-Za-z_][A-Za-z0-9_]*(:?\?[^}]*)?\}|[A-Za-z_][A-Za-z0-9_]*)["']?$/.test(value.trim());
 }
 
 /** A switch says nothing about a credential, whatever its name. */
@@ -51,9 +51,9 @@ function isSwitch(value: string): boolean {
   return /^["']?(true|false|yes|no|on|off)["']?$/i.test(value.trim());
 }
 
-/** ${NAME:-default} and its relatives: the reference stays, the default is hidden. */
+/** ${NAME:-default} and ${NAME:+text}: the reference stays, the default is hidden. The text of ${NAME:?message} is an error message and stays readable. */
 function maskDefault(value: string): string | null {
-  const match = /^(["']?\$\{[A-Za-z_][A-Za-z0-9_]*:?[-+?])(.*)(\}["']?)$/.exec(value.trim());
+  const match = /^(["']?\$\{[A-Za-z_][A-Za-z0-9_]*:?[-+])(.*)(\}["']?)$/.exec(value.trim());
   return match && match[2] !== '' ? `${match[1]}${MASK}${match[3]}` : null;
 }
 
