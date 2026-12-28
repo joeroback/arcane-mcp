@@ -5,7 +5,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { hasMaskedValue, isSecretName, maskComposeContent, maskEnvContent, maskResponse, maskText } from '../src/env.js';
+import { hasMaskedValue, isSecretName, maskComposeContent, maskEnvContent, maskResponse, maskText, maskUrlPasswords } from '../src/env.js';
+import { markCut } from '../src/stream.js';
 import { allTools, createServer } from '../src/server.js';
 
 // A stand-in for Arcane: records every request and answers from a table.
@@ -651,5 +652,42 @@ describe('the built server over stdio', () => {
     await call(client, 'arcane_version');
     expect(seen[0]).toMatchObject({ method: 'GET', url: '/api/app/version', key: 'from-env' });
     await client.close();
+  });
+});
+
+describe('URL passwords next to an @ in the user or the password', () => {
+  it('masks the password after a user that is an email address', () => {
+    const url = 'smtp://me@example.com:fake123@smtp.example.com:587/?auth=Plain&fromaddress=me@example.com&toaddresses=me@example.com';
+    const masked = url.replace('fake123', '********');
+    expect(maskUrlPasswords(url)).toBe(masked);
+    // In free text auth=Plain is a pair with a credential name.
+    expect(maskText(`sending with ${url}`)).toBe(`sending with ${masked.replace('auth=Plain', 'auth=********')}`);
+    expect(maskEnvContent(`NOTIFICATION_URL=${url}`)).toBe(`NOTIFICATION_URL=${masked}`);
+    expect(maskComposeContent(`      NOTIFICATION_URL: "${url}"`)).toBe(`      NOTIFICATION_URL: "${masked}"`);
+    // The shapes of container_get and of the services in project_get.
+    expect(maskResponse({ config: { env: [`NOTIFICATION_URL=${url}`] }, services: [{ environment: { NOTIFICATION_URL: url } }] })).toEqual({
+      config: { env: [`NOTIFICATION_URL=${masked}`] },
+      services: [{ environment: { NOTIFICATION_URL: masked } }],
+    });
+  });
+
+  it('removes a URL that was cut inside its password', () => {
+    expect(markCut('sending with smtp://me@example.com:fak', 10)).toBe('(line cut: 10 more characters at its end) sending with smtp://');
+  });
+
+  it('masks the whole of a password that holds an @', () => {
+    expect(maskUrlPasswords('postgres://app:fa@ke@123@db:5432/app')).toBe('postgres://app:********@db:5432/app');
+    expect(maskUrlPasswords('smtp://me@example.com:fa@ke@mail.example.com')).toBe('smtp://me@example.com:********@mail.example.com');
+    expect(maskUrlPasswords('smtp://me@example.com:fake@mail.example.com?to=you@example.com')).toBe('smtp://me@example.com:********@mail.example.com?to=you@example.com');
+  });
+
+  it('leaves URLs without a password and references as they are', () => {
+    for (const text of [
+      'ssh://git@host:22/me/repo.git',
+      '{"url":"ssh://git@host:22","email":"me@example.com"}',
+      'ssh://git@host:22?as=me@example.com',
+      'https://example.com:8443/users/me@example.com',
+      'smtp://me@example.com:${SMTP_PASSWORD}@mail.example.com:587',
+    ]) expect(maskUrlPasswords(text)).toBe(text);
   });
 });

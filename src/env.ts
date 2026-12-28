@@ -59,9 +59,17 @@ function maskDefault(value: string): string | null {
   return match && match[2] !== '' ? `${match[1]}${MASK}${match[3]}` : null;
 }
 
+/**
+ * The user and the password of a URL. Both may hold a raw @, as in
+ * smtp://me@example.com:password@smtp.example.com, so the password runs up to the last @
+ * before the host. After a user with an @, digits up to a delimiter are the port of
+ * ssh://git@host:22 and not a password.
+ */
+const URL_PASSWORD = /(:\/\/[^\s:/@]*(?::|(?:@[^\s:/@?#"',;&<>]+)+:(?!\d{1,5}["',;?#&<>])))([^\s@/]+(?:@[^\s@/?#"',;&<>]+)*)(@)/g;
+
 /** scheme://user:password@host -> scheme://user:********@host */
 export function maskUrlPasswords(text: string): string {
-  return text.replace(/(:\/\/[^\s:/@]*:)([^\s@/]+)(@)/g, (whole, lead: string, password: string, at: string) => (isReference(password) ? whole : `${lead}${MASK}${at}`));
+  return text.replace(URL_PASSWORD, (whole, lead: string, password: string, at: string) => (isReference(password) ? whole : `${lead}${MASK}${at}`));
 }
 
 function maskValue(name: string, value: string): string {

@@ -153,6 +153,7 @@ Credentials are masked in what the tools return, by the name of the variable onl
   `BYPASS`, `SSH_AUTH_SOCK`, `GF_AUTH_ANONYMOUS_ENABLED`, `PWD` and `OLDPWD` are not.
 - A switch (`true`, `false`, `yes`, `no`, `on`, `off`) is always shown.
 - The password inside a URL is masked wherever it stands: `postgres://user:********@host/db`.
+  The user or the password may hold an `@`: `smtp://me@example.com:********@host`.
 - A value that only refers to a variable (`${DB_PASS}`, `${DB_PASS:?message}`) is left as it
   is; of `${DB_PASS:-default}` the default is masked.
 

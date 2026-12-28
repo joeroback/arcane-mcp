@@ -91,5 +91,5 @@ export class LineSplitter {
 
 /** Marks a line whose end was dropped, at its start: masking an unclosed quote takes the rest of the line. A URL at the cut is removed: its password could no longer be recognized. */
 export function markCut(line: string, dropped: number): string {
-  return dropped === 0 ? line : `(line cut: ${dropped} more characters at its end) ${line.replace(/:\/\/[^\s/@]*$/, '://')}`;
+  return dropped === 0 ? line : `(line cut: ${dropped} more characters at its end) ${line.replace(/:\/\/[^\s/]*$/, '://')}`;
 }
