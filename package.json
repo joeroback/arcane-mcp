@@ -1,6 +1,6 @@
 {
   "name": "@joeroback/arcane-mcp",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "MCP server for the Arcane Docker manager: git repositories, git syncs, projects, containers, images, volumes and networks.",
   "license": "Apache-2.0",
   "author": "Joe Roback",

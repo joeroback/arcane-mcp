@@ -54,7 +54,7 @@ claude mcp add --transport stdio arcane \
   -- npx -y @joeroback/arcane-mcp
 ```
 
-To stay on one version, write it out: `@joeroback/arcane-mcp@1.0.2`.
+To stay on one version, write it out: `@joeroback/arcane-mcp@1.0.3`.
 
 ### Install from GitHub
 
