@@ -2,8 +2,8 @@
 # Started by .github/workflows/ci.yml; see tests/live/README.md to run it yourself.
 services:
   arcane:
-    # Pinned to the Arcane version spec/arcane-openapi-v3.5.0.json describes.
-    image: getarcaneapp/manager:v3.5.0
+    # Pinned to the Arcane version spec/arcane-openapi-v3.6.0.json describes.
+    image: getarcaneapp/manager:v3.6.0
     ports:
       - '127.0.0.1:3552:3552'
     volumes:

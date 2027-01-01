@@ -2,7 +2,7 @@
 // The generic tools (arcane_api_search, arcane_api_request) use it to find endpoints.
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const spec = JSON.parse(readFileSync(new URL('../spec/arcane-openapi-v3.5.0.json', import.meta.url), 'utf8'));
+const spec = JSON.parse(readFileSync(new URL('../spec/arcane-openapi-v3.6.0.json', import.meta.url), 'utf8'));
 const schemas = spec.components?.schemas ?? {};
 
 function bodyFields(operation) {
