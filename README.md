@@ -22,7 +22,7 @@ only the package argument differs.
 | | Package argument | Use it when |
 |---|---|---|
 | npm | `@joeroback/arcane-mcp` | You want the latest published release. Fast to start. |
-| GitHub | `github:joeroback/arcane-mcp#v1.0.2` | You want a specific tag, or `#trunk` for the latest commit before it is released. |
+| GitHub | `github:joeroback/arcane-mcp#v1.0.3` | You want a specific tag, or `#trunk` for the latest commit before it is released. |
 
 ### Install from npm
 
@@ -68,7 +68,7 @@ that tag and builds it.
   "mcpServers": {
     "arcane": {
       "command": "npx",
-      "args": ["-y", "github:joeroback/arcane-mcp#v1.0.2"],
+      "args": ["-y", "github:joeroback/arcane-mcp#v1.0.3"],
       "env": {
         "ARCANE_URL": "http://your-arcane-host:3552",
         "ARCANE_API_KEY": "your-api-key"
@@ -84,13 +84,13 @@ that tag and builds it.
 claude mcp add --transport stdio arcane \
   --env ARCANE_URL=http://your-arcane-host:3552 \
   --env ARCANE_API_KEY=your-api-key \
-  -- npx -y "github:joeroback/arcane-mcp#v1.0.2"
+  -- npx -y "github:joeroback/arcane-mcp#v1.0.3"
 ```
 
 Notes for the GitHub method:
 
 - The first start clones and builds, which takes a while. Run
-  `npx -y "github:joeroback/arcane-mcp#v1.0.2" --version` once in a terminal first, so the
+  `npx -y "github:joeroback/arcane-mcp#v1.0.3" --version` once in a terminal first, so the
   client finds it already cached.
 - To move to a newer release, change the tag. With `#trunk`, `npx` keeps its cached copy:
   clear it with `npx clear-npx-cache` to pick up new commits.
