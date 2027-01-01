@@ -103,7 +103,7 @@ afterAll(async () => {
 
 describe('instance', () => {
   it('reports the version and the environments', async () => {
-    expect((await ok('arcane_version')).text).toContain('3.5.0');
+    expect((await ok('arcane_version')).text).toContain('3.6.0');
     const environments = await ok('environment_list');
     expect(rows(environments).map((row) => row.id)).toContain('0');
     expect((await ok('environment_list', { verbose: true })).text.length).toBeGreaterThan(environments.text.length);

@@ -7,7 +7,7 @@ An [MCP](https://modelcontextprotocol.io) server for the [Arcane](https://github
 Docker manager. It lets Claude (or any MCP client) manage Arcane through its REST API:
 git repositories, git syncs (GitOps), compose projects, containers, images, volumes and networks.
 
-Built against Arcane v3.5.0. Licensed under Apache-2.0. Not affiliated with the Arcane project.
+Built against Arcane v3.6.0. Licensed under Apache-2.0. Not affiliated with the Arcane project.
 
 This project is coded entirely with [Claude](https://claude.com/claude-code).
 
@@ -194,7 +194,9 @@ npm test           # builds, then runs the quick tests against a stand-in Arcane
 npm run test:live  # every tool against a real Arcane and Gitea; see tests/live/README.md
 ```
 
-`spec/arcane-openapi-v3.5.0.json` is Arcane's OpenAPI document (BSD-3-Clause, see `NOTICE`).
+For development and tests, use Node.js 22.12+ on the 22.x line, 24.x, or 26+.
+
+`spec/arcane-openapi-v3.6.0.json` is Arcane's OpenAPI document (BSD-3-Clause, see `NOTICE`).
 `npm run build` generates `spec/operations.json` from it, the index `arcane_api_search` uses.
 To add a tool, add an entry to the matching file in `src/tools/` and call it in
 `tests/live/live.test.ts`: the live suite fails when a tool is never called.
@@ -204,7 +206,7 @@ To add a tool, add an entry to the matching file in `src/tools/` and call it in
 Every push to `trunk` and every pull request runs two jobs (`.github/workflows/ci.yml`):
 
 - the type check and the quick tests against a stand-in Arcane;
-- the live tests: Arcane v3.5.0 with Docker and a Gitea server are started in the job, and
+- the live tests: Arcane v3.6.0 with Docker and a Gitea server are started in the job, and
   every tool is called against them (deploy and backup git syncs, projects, containers,
   images, volumes, networks).
 
