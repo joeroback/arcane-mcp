@@ -9,7 +9,7 @@ git repositories, git syncs (GitOps), compose projects, containers, images, volu
 
 Built against Arcane v3.6.0. Licensed under Apache-2.0. Not affiliated with the Arcane project.
 
-This project is coded entirely with [Claude](https://claude.com/claude-code).
+Development on this project is 100% agentic.
 
 ## Setup
 
